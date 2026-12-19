@@ -1,16 +1,38 @@
+using CommunityToolkit.Mvvm.ComponentModel;
 using LightsOutCube.Model;
+using LightsOutCube.Services;
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 
 namespace LightsOutCube.ViewModels
 {
-    public class AboutViewModel
+    public class AboutViewModel : ObservableObject
     {
         public ObservableCollection<SpeedRunEntryWrapper> SpeedRuns { get; } = [];
         public ObservableCollection<HighScoreEntry> HighScores { get; } = [];
+        public ObservableCollection<CloudLeaderboardDisplayEntry> CloudLeaderboard { get; } = [];
+
+        private string _cloudStatus = "Cloud leaderboard not loaded";
+        public string CloudStatus
+        {
+            get => _cloudStatus;
+            private set => SetProperty(ref _cloudStatus, value);
+        }
+
+        private bool _isCloudLoading;
+        public bool IsCloudLoading
+        {
+            get => _isCloudLoading;
+            private set => SetProperty(ref _isCloudLoading, value);
+        }
+
+        public bool IsCloudSharingEnabled => PlayFabLeaderboardService.Instance.HasConsent;
         string _version = "";
         public string Version
         {
@@ -114,6 +136,66 @@ namespace LightsOutCube.ViewModels
             }
         }
 
+        public async Task SetCloudSharingEnabledAsync(bool enabled)
+        {
+            var sharingEnabled = await PlayFabLeaderboardService.Instance.SetCloudSharingEnabledAsync(enabled);
+            OnPropertyChanged(nameof(IsCloudSharingEnabled));
+
+            if (!sharingEnabled)
+            {
+                CloudLeaderboard.Clear();
+                CloudStatus = "Cloud score sharing is off";
+                return;
+            }
+
+            await RefreshCloudLeaderboardAsync(false);
+        }
+
+        // userRequested=true lets the player (re)answer the consent prompt if they haven't opted in.
+        public async Task RefreshCloudLeaderboardAsync(bool userRequested)
+        {
+            var service = PlayFabLeaderboardService.Instance;
+            if (userRequested && !service.HasConsent)
+                service.ResetConsent();
+
+            IsCloudLoading = true;
+            CloudStatus = service.IsConfigured
+                ? "Loading PlayFab leaderboard..."
+                : "Cloud leaderboard not configured";
+
+            try
+            {
+                var entries = await service.GetSpeedRunLeaderboardAsync(50, userRequested);
+                CloudLeaderboard.Clear();
+                foreach (var entry in entries)
+                {
+                    var details = entry.Details;
+                    var perfect = details == null ? "Unavailable" : details.Levels.All(level => level.Perfect) ? "Yes" : "No";
+                    var puzzleDetails = details == null
+                        ? ["Run details unavailable."]
+                        : details.Levels.Select(level =>
+                            $"Puzzle {level.PuzzleId}: {FormatCloudDuration(level.TimeMs)} · Perfect: {(level.Perfect ? "Yes" : "No")}").ToList();
+                    CloudLeaderboard.Add(new CloudLeaderboardDisplayEntry(
+                        $"#{entry.Position} · {entry.DisplayName}",
+                        $"{entry.LevelsSolved} solved · {FormatCloudDuration(entry.DurationMilliseconds)} · Perfect: {perfect}",
+                        puzzleDetails));
+                }
+
+                CloudStatus = entries.Count == 0 ? service.StatusMessage : "Live PlayFab speed-run leaderboard";
+            }
+            finally
+            {
+                IsCloudLoading = false;
+                OnPropertyChanged(nameof(IsCloudSharingEnabled));
+            }
+        }
+
+        private static string FormatCloudDuration(long milliseconds)
+        {
+            var duration = TimeSpan.FromMilliseconds(milliseconds);
+            return $"{(long)duration.TotalMinutes}:{duration.Seconds:D2}.{duration.Milliseconds:D3}";
+        }
+
         private static string FormatDuration(TimeSpan ts)
         {
             // Format as minutes:seconds (e.g. 2:05)
@@ -164,4 +246,6 @@ namespace LightsOutCube.ViewModels
         public string PerfectText { get; set; }
         public string Timestamp { get; set; }
     }
+
+    public sealed record CloudLeaderboardDisplayEntry(string Player, string Summary, IReadOnlyList<string> PuzzleDetails);
 }

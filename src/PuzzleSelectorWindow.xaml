@@ -1,0 +1,101 @@
+<Window x:Class="LightsOutCube.PuzzleSelectorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Select Puzzle"
+        SizeToContent="WidthAndHeight"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Foreground="White"
+        FontFamily="Segoe UI"
+        Background="{StaticResource Gradient_DuskGlow}">
+    <Window.Resources>
+        <Style x:Key="TileButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="64"/>
+            <Setter Property="Height" Value="58"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Tile"
+                                Background="{Binding BackgroundBrush}"
+                                BorderBrush="{Binding BorderBrush}"
+                                BorderThickness="2"
+                                CornerRadius="8"
+                                Padding="2">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="{Binding StatusSymbol}"
+                                           Foreground="{Binding StatusBrush}"
+                                           FontSize="17"
+                                           FontWeight="Bold"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock Grid.Row="1"
+                                           Text="{Binding DisplayText}"
+                                           Foreground="White"
+                                           FontSize="11"
+                                           FontWeight="Bold"
+                                           HorizontalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tile" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Tile" Property="BorderBrush" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <StackPanel Margin="14" Width="444">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+            <TextBlock Text="✓" Foreground="#63D58B" FontWeight="Bold" Margin="0,0,4,0"/>
+            <TextBlock Text="Solved" Foreground="#B8C2CC" FontSize="12" Margin="0,0,14,0"/>
+            <TextBlock Text="★" Foreground="#FFD36A" FontWeight="Bold" Margin="0,0,4,0"/>
+            <TextBlock Text="Perfect" Foreground="#B8C2CC" FontSize="12"/>
+        </StackPanel>
+
+        <Button x:Name="SpeedRunButton"
+                Style="{StaticResource TileButtonStyle}"
+                Width="Auto"
+                Height="44"
+                Margin="3,3,3,8"
+                Click="OnTileClick"/>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="480">
+            <ItemsControl x:Name="PuzzleGrid">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Style="{StaticResource TileButtonStyle}"
+                                Click="OnTileClick"/>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <Button Content="Cancel"
+                Style="{StaticResource RoundedButtonStyle}"
+                Foreground="White"
+                Background="Transparent"
+                Width="84"
+                Height="30"
+                Margin="0,12,0,0"
+                HorizontalAlignment="Right"
+                IsCancel="True"/>
+    </StackPanel>
+</Window>

@@ -12,7 +12,7 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="250" />
+                <RowDefinition Height="*" />
               <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -30,18 +30,41 @@
             </StackPanel>
 
             <Border Grid.Row="1" Grid.Column="0" Margin="8" Padding="6" Background="#22000000" CornerRadius="6" HorizontalAlignment="Center" Panel.ZIndex="1">
-              <StackPanel>
-                    <TextBlock Text="Recent Speed Runs" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6" />
-                    <controls:SpeedRunsView x:Name="SpeedRunsList" Height="230"/>
-                </StackPanel>
+              <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Top" Text="Recent Speed Runs" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                    <controls:SpeedRunsView x:Name="SpeedRunsList"/>
+                </DockPanel>
             </Border>
           <Border Grid.Row="2" Grid.Column="0" Margin="8" Padding="6" Background="#22000000" CornerRadius="6" HorizontalAlignment="Center">
             <StackPanel>
-              <Button x:Name="CloseButton" Foreground="White" Height="30"
+              <StackPanel x:Name="ConsentPanel" Visibility="Collapsed" Width="380" Margin="0,0,0,6">
+                <TextBlock x:Name="ConsentText" Foreground="White" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4"
+                           Text="Upload this run to the cloud leaderboard? Your user name, times and per-level results will be visible to all players. You can change this later in About."/>
+                <StackPanel x:Name="ConsentInput">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <TextBlock Text="User name (3-25):" Foreground="White" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="NameBox" MaxLength="25" Width="180" Padding="2"/>
+                  </StackPanel>
+                  <TextBlock x:Name="ConsentError" Foreground="OrangeRed" FontSize="12" Visibility="Collapsed" TextWrapping="Wrap"/>
+                </StackPanel>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <Button x:Name="UploadButton" Visibility="Collapsed" Foreground="White" Height="30"
+                        Style="{StaticResource RoundedButtonStyle}"
+                        Width="120" Padding="6,4" Margin="0,0,6,0"
+                        AutomationProperties.Name="Upload my score to the cloud leaderboard"
+                        Click="UploadButton_Click">Upload my score</Button>
+                <Button x:Name="DeclineButton" Visibility="Collapsed" Foreground="White" Height="30"
+                        Style="{StaticResource RoundedButtonStyle}"
+                        Width="96" Padding="6,4" Margin="0,0,6,0"
+                        AutomationProperties.Name="Do not upload scores"
+                        Click="DeclineButton_Click">No thanks</Button>
+                <Button x:Name="CloseButton" Foreground="White" Height="30"
                                 Style="{StaticResource RoundedButtonStyle}"
-                                Width="84" Padding="6,4" Margin="6,0,0,0"
+                                Width="84" Padding="6,4" Margin="0"
                                 AutomationProperties.Name="Close celebration dialog" 
                                 Click="CloseButton_Click">Close</Button>
+              </StackPanel>
             </StackPanel>
           </Border>
             <Canvas x:Name="RibbonCanvas" Grid.Row="0" IsHitTestVisible="False" Panel.ZIndex="2" />

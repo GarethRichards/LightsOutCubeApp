@@ -1,6 +1,9 @@
+using LightsOutCube.Services;
 using LightsOutCube.ViewModels;
+using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -19,9 +22,50 @@ namespace LightsOutCube
             InitializeComponent();
             _vm = new AboutViewModel();
             DataContext = _vm;
+            CloudSharingCheckBox.IsChecked = PlayFabLeaderboardService.Instance.HasConsent;
         }
 
-        private void Window_Loaded(object sender, RoutedEventArgs e)
+        private async void CloudSharingCheckBox_Click(object sender, RoutedEventArgs e)
+        {
+            var wanted = CloudSharingCheckBox.IsChecked == true;
+            try
+            {
+                CloudSharingCheckBox.IsEnabled = false;
+                await _vm.SetCloudSharingEnabledAsync(wanted);
+            }
+            catch
+            {
+                // fall through to resync the checkbox with the stored decision
+            }
+            finally
+            {
+                CloudSharingCheckBox.IsChecked = PlayFabLeaderboardService.Instance.HasConsent;
+                CloudSharingCheckBox.IsEnabled = true;
+            }
+        }
+
+        private async void RefreshCloudButton_Click(object sender, RoutedEventArgs e)
+        {
+            await RefreshCloudAsync(true);
+        }
+
+        private async Task RefreshCloudAsync(bool userRequested)
+        {
+            try
+            {
+                await _vm.RefreshCloudLeaderboardAsync(userRequested);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Cloud leaderboard refresh failed: {ex}");
+            }
+            finally
+            {
+                CloudSharingCheckBox.IsChecked = PlayFabLeaderboardService.Instance.HasConsent;
+            }
+        }
+
+        private async void Window_Loaded(object sender, RoutedEventArgs e)
         {
             try
             {
@@ -31,6 +75,8 @@ namespace LightsOutCube
             }
             catch { /* Ignore error */ }
 
+            // Load without prompting; the Refresh button is where the player can opt in.
+            await RefreshCloudAsync(false);
         }
 
         private void CloseButton_Click(object sender, RoutedEventArgs e)

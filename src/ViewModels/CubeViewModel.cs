@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightsOutCube.Model;
+using LightsOutCube.Services;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -47,6 +48,9 @@ namespace LightsOutCube.ViewModels
         }
 
         public TimeSpan SpeedRunElapsed => _speedRunStopwatch.Elapsed;
+
+        // Latest run state in the cloud format; lets the UI upload a finished run once the player opts in.
+        public SpeedRunCloudData LastSpeedRunCloudRun { get; private set; }
 
         // formatted text for binding (bind this in XAML)
         public string SpeedRunElapsedText => FormatDuration(SpeedRunElapsed);
@@ -101,6 +105,7 @@ namespace LightsOutCube.ViewModels
 
             // command to toggle showing solution (View binds to this)
             ToggleShowSolutionCommand = new RelayCommand(ToggleShowSolution);
+            StopSpeedRunCommand = new RelayCommand(EndSpeedRun);
 
             // available lit colors
             LitBrushes = new ObservableCollection<SolidColorBrush>
@@ -210,6 +215,9 @@ namespace LightsOutCube.ViewModels
         // --- Commands ---
         public ICommand ResetCommand { get; }
 
+        // Ends the current speed run early; the puzzle in progress stays on screen.
+        public ICommand StopSpeedRunCommand { get; }
+
         private void ResetPuzzle()
         {
             _puzzleModel.Reset();
@@ -243,6 +251,7 @@ namespace LightsOutCube.ViewModels
         private void CubePuzzleSolved()
         {
             _wasSolved = true;
+            var speedRunLevelElapsedMs = _speedRunStopwatch.ElapsedMilliseconds;
             var rec = OnPuzzleSolved(); // creates and persists per-puzzle record
                                         // if we are in speed-run mode collect the per-puzzle record and continue/finish run
             if (IsSpeedRunMode)
@@ -255,6 +264,14 @@ namespace LightsOutCube.ViewModels
                 _speedRunRecords.Add(rec);
 
                 SpeedRunSolvedCount++;
+
+                // Upload after every level so an abandoned run still counts; the service keeps only improvements.
+                var run = new SpeedRunCloudData(
+                    Guid.NewGuid().ToString("N"), SpeedRunSolvedCount, speedRunLevelElapsedMs,
+                    _speedRunRecords.Select(record => new SpeedRunCloudLevel(
+                        record.PuzzleId, (long)record.Duration.TotalMilliseconds, record.IsPerfect)).ToList());
+                LastSpeedRunCloudRun = run;
+                _ = PlayFabLeaderboardService.Instance.SubmitSpeedRunBestAsync(run);
                 // advance to next puzzle if available, otherwise end speed run
                 int maxPuzzle = PuzzleList.Where(x => x != SpeedRunPuzzleId).DefaultIfEmpty(1).Max();
                 if (_selectedPuzzle < maxPuzzle)
@@ -408,6 +425,7 @@ namespace LightsOutCube.ViewModels
         {
             IsSpeedRunMode = true;
             _speedRunRecords.Clear();
+            LastSpeedRunCloudRun = null;
             SpeedRunSolvedCount = 0;
             _speedRunStopwatch.Restart();
             _uiTimer.Start();
@@ -642,7 +660,11 @@ namespace LightsOutCube.ViewModels
                 };
 
                 // Persist only if this is the first record for the puzzle or faster than the stored best
-                ScoreStore.AddIfBest(record);
+                if (ScoreStore.AddIfBest(record))
+                {
+                    // Speed runs ask for consent on the celebration screen rather than interrupting the run.
+                    _ = PlayFabLeaderboardService.Instance.SubmitPuzzleBestAsync(record.PuzzleId, record.Duration, !IsSpeedRunMode);
+                }
 
                 return record;
             }

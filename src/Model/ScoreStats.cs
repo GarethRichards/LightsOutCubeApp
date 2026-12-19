@@ -12,5 +12,12 @@ namespace LightsOutCube.Model
     {
         [DataMember]
         public List<SpeedRunSummary> SpeedRuns { get; set; } = new List<SpeedRunSummary>();
+
+        // DataContractJsonSerializer skips initializers, so restore the list if the file lacked it.
+        [OnDeserialized]
+        private void OnDeserialized(StreamingContext context)
+        {
+            SpeedRuns ??= new List<SpeedRunSummary>();
+        }
     }
 }

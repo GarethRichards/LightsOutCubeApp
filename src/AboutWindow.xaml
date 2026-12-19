@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:LightsOutCube"
         xmlns:models="clr-namespace:LightsOutCube.ViewModels"
+        xmlns:conv="clr-namespace:LightsOutCube.Converters"
         xmlns:controls="clr-namespace:LightsOutCube.Controls"        
         d:DataContext="{d:DesignInstance Type=models:AboutViewModel}"
         mc:Ignorable="d"
@@ -16,6 +17,7 @@
         FontFamily="Segoe UI"
         Loaded="Window_Loaded">
     <Window.Resources>
+        <conv:InverseBooleanConverter x:Key="InverseBool"/>
         <Style TargetType="GridViewColumnHeader">
             <EventSetter Event="Click" Handler="GridViewColumnHeader_Click"/>
         </Style>
@@ -63,6 +65,10 @@
                                 http://github.com/GarethRichards/LightsOutCubeApp
                             </Hyperlink>
                         </TextBlock>
+                        <CheckBox x:Name="CloudSharingCheckBox" Foreground="White" Margin="0,0,0,12"
+                                  Content="Share scores with the PlayFab cloud leaderboard"
+                                  ToolTip="When off, this app won't upload scores. Previously uploaded scores remain on PlayFab."
+                                  Click="CloudSharingCheckBox_Click"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button x:Name="CloseButton" Foreground="White" Height="30"
                                 Style="{StaticResource RoundedButtonStyle}"
@@ -138,7 +144,60 @@
                     </DockPanel>
                 </Grid>
             </Border>
-            
+
+        </TabItem>
+
+        <!-- Cloud leaderboard tab -->
+        <TabItem Header="Cloud Leaderboard">
+            <Border Padding="12" CornerRadius="6"
+                    MinWidth="520" MinHeight="240" MaxHeight="550">
+                <Border.Background>
+                    <StaticResource ResourceKey="Gradient_DuskGlow"/>
+                </Border.Background>
+
+                <Grid>
+                    <controls:CubeViewportControl Width="450" Height="450" Opacity=".35" Scale="3.04" Axis="1,0.5,0" DurationSeconds="15" />
+
+                    <DockPanel LastChildFill="True">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" LastChildFill="True">
+                            <Button x:Name="RefreshCloudButton" DockPanel.Dock="Right" Content="Refresh"
+                                    Style="{StaticResource RoundedButtonStyle}" Foreground="White" Background="Transparent"
+                                    Width="84" Height="26" Margin="8,0,0,0"
+                                    IsEnabled="{Binding IsCloudLoading, Converter={StaticResource InverseBool}}"
+                                    Click="RefreshCloudButton_Click"/>
+                            <TextBlock Text="{Binding CloudStatus}" Foreground="#BBBBBB" FontSize="12"
+                                       VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </DockPanel>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="480">
+                            <ItemsControl ItemsSource="{Binding CloudLeaderboard}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,0,0,8" Padding="8,4" CornerRadius="6"
+                                                Background="#33000000" BorderBrush="#55777777" BorderThickness="1">
+                                            <Expander Foreground="White">
+                                                <Expander.Header>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Player}" Foreground="White" FontWeight="SemiBold"/>
+                                                        <TextBlock Text="{Binding Summary}" Foreground="#BBBBBB" FontSize="12"/>
+                                                    </StackPanel>
+                                                </Expander.Header>
+                                                <ItemsControl ItemsSource="{Binding PuzzleDetails}" Margin="12,4,0,4">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding}" Foreground="#DDDDDD" FontSize="12" Margin="0,1"/>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Expander>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Grid>
+            </Border>
         </TabItem>
     </TabControl>
 </Window>

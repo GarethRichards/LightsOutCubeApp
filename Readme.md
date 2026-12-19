@@ -40,6 +40,14 @@ Build and run
 - Targets: .NET Framework 4.8, C# 7.3
 - UI/view-model separation is used: visual state lives in `CubeViewModel`.
 
+## PlayFab speed runs
+
+Speed-run uploads use compact alternating `SpeedRunBestA` and `SpeedRunBestB`
+entity objects, compatible with the MAUI app. The older `SpeedRunBest` format
+remains readable. Objects are limited to 1,000 bytes; oversized runs are logged
+and not uploaded. Cross-player access to the new objects depends on PlayFab
+entity permissions, which must be configured and verified separately.
+
 ## Contributing
 - Fork => branch => PR. Include tests for bug fixes or new logic.
 - Run tests locally before submitting a PR.

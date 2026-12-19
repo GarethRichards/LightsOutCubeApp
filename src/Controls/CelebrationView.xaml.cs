@@ -1,9 +1,11 @@
 using LightsOutCube.Model;
+using LightsOutCube.Services;
 using LightsOutCube.Utilities;
 using LightsOutCube.ViewModels;
 using System;
 using System.Collections;
 using System.Globalization;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -17,10 +19,14 @@ namespace LightsOutCube.Controls
             InitializeComponent();
         }
 
-        public void Show(SpeedRunSummary summary, IEnumerable runs)
+        // Applies the player's cloud choice and returns a status message to display.
+        public Func<CloudConsentResult, Task<string>> CloudConsentHandler { get; set; }
+
+        public void Show(SpeedRunSummary summary, IEnumerable runs, bool offerCloudUpload = false, string suggestedName = null)
         {
             try
             {
+                ShowConsentPrompt(offerCloudUpload, suggestedName);
                 Visibility = Visibility.Visible;
                 SubtitleText.Text = $"You completed {summary.SolvedCount} puzzles";
                 var ts = TimeSpan.FromMilliseconds(summary.TotalElapsedMs);
@@ -71,6 +77,71 @@ namespace LightsOutCube.Controls
         void CloseButton_Click(object sender, RoutedEventArgs e)
         {
             Visibility = Visibility.Collapsed;
+        }
+
+        private void ShowConsentPrompt(bool offer, string suggestedName)
+        {
+            var visibility = offer ? Visibility.Visible : Visibility.Collapsed;
+            ConsentPanel.Visibility = visibility;
+            ConsentInput.Visibility = Visibility.Visible;
+            UploadButton.Visibility = visibility;
+            DeclineButton.Visibility = visibility;
+            UploadButton.IsEnabled = true;
+            DeclineButton.IsEnabled = true;
+            ConsentError.Visibility = Visibility.Collapsed;
+            ConsentText.Text = ConsentPrompt;
+            if (offer)
+                NameBox.Text = suggestedName ?? string.Empty;
+        }
+
+        private const string ConsentPrompt =
+            "Upload this run to the cloud leaderboard? Your user name, times and per-level results will be visible to all players. You can change this later in About.";
+
+        private async void UploadButton_Click(object sender, RoutedEventArgs e)
+        {
+            var name = NameBox.Text?.Trim() ?? string.Empty;
+            if (!PlayFabLeaderboardService.IsValidDisplayName(name))
+            {
+                ConsentError.Text = "Enter a user name of 3 to 25 characters.";
+                ConsentError.Visibility = Visibility.Visible;
+                return;
+            }
+
+            await ApplyChoiceAsync(new CloudConsentResult(true, name), "Uploading your score...");
+        }
+
+        private async void DeclineButton_Click(object sender, RoutedEventArgs e)
+        {
+            await ApplyChoiceAsync(new CloudConsentResult(false, null), null);
+        }
+
+        private async Task ApplyChoiceAsync(CloudConsentResult choice, string progressText)
+        {
+            UploadButton.IsEnabled = false;
+            DeclineButton.IsEnabled = false;
+            ConsentError.Visibility = Visibility.Collapsed;
+            ConsentInput.Visibility = Visibility.Collapsed;
+            if (progressText != null)
+                ConsentText.Text = progressText;
+
+            string result = null;
+            try
+            {
+                if (CloudConsentHandler != null)
+                    result = await CloudConsentHandler(choice);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Cloud consent handling failed: {ex}");
+                result = "Could not upload your score";
+            }
+
+            UploadButton.Visibility = Visibility.Collapsed;
+            DeclineButton.Visibility = Visibility.Collapsed;
+            if (string.IsNullOrEmpty(result))
+                ConsentPanel.Visibility = Visibility.Collapsed;
+            else
+                ConsentText.Text = result;
         }
     }
 }

@@ -163,6 +163,7 @@ namespace LightsOutCube.Model
                     if (stats == null)
                         stats = new ScoreStats();
 
+                    stats.SpeedRuns ??= new List<SpeedRunSummary>();
                     stats.SpeedRuns.Add(summary);
 
                     using var outStream = File.Create(SpeedRunFilePath);

@@ -1,6 +1,6 @@
 # Lights Out Cube App
 
-This repository contains the source for the Lights Out Cube App — a 3D emulator and solver for the
+This repository contains the source for the Lights Out Cube App - a 3D emulator and solver for the
 physical Lights Out Cube toy (Tiger, late 1990s). The objective is to press the cube's buttons to 
 turn all lights off.
 

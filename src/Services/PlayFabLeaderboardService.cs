@@ -280,8 +280,7 @@ namespace LightsOutCube.Services
 
         public async Task SubmitSpeedRunBestAsync(SpeedRunCloudData run)
         {
-            if (run.LevelsSolved <= 0 || run.TotalTimeMs <= 0 || run.Levels == null ||
-                run.Levels.Count != run.LevelsSolved || run.Levels.Any(level => level == null || level.PuzzleId <= 0 || level.TimeMs < 0))
+            if (!IsValidSpeedRun(run))
             {
                 StatusMessage = "Could not upload incomplete speed run";
                 Debug.WriteLine("[PlayFab] Speed-run upload skipped: incomplete or invalid run details");
@@ -306,58 +305,17 @@ namespace LightsOutCube.Services
                 if (TrySetError(existingObjects, out var objectError))
                     throw new PlayFabException(objectError);
 
-                var current = await _progression.GetStatisticsAsync(new GetStatisticsRequest { StatisticNames = [SpeedRunStatistic] });
-                if (TrySetError(current, out var errorMessage))
-                    throw new PlayFabException(errorMessage);
-
-                EntityStatisticValue best = null;
-                if (current.Result.Statistics != null && current.Result.Statistics.TryGetValue(SpeedRunStatistic, out best))
+                var best = await GetBestSpeedRunStatisticAsync();
+                if (IsExistingSpeedRunBetterOrEqual(best, run))
                 {
-                    if (best.Scores == null || best.Scores.Count != 2 ||
-                        !int.TryParse(best.Scores[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var bestLevels) ||
-                        !long.TryParse(best.Scores[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var bestTime))
-                        throw new PlayFabException("Invalid existing speed-run statistic.");
-
-                    if (bestLevels > run.LevelsSolved || (bestLevels == run.LevelsSolved && bestTime <= run.TotalTimeMs))
-                    {
-                        Debug.WriteLine("[PlayFab] Speed-run upload skipped: cloud score is already better or equal");
-                        StatusMessage = "Your cloud best is already as good or better";
-                        return;
-                    }
+                    Debug.WriteLine("[PlayFab] Speed-run upload skipped: cloud score is already better or equal");
+                    StatusMessage = "Your cloud best is already as good or better";
+                    return;
                 }
 
                 var useSlotB = best?.Metadata?.StartsWith("A_", StringComparison.Ordinal) == true;
                 run = run with { RunId = (useSlotB ? "B_" : "A_") + run.RunId };
-                var objectResult = await _data.SetObjectsAsync(new Data.SetObjectsRequest
-                {
-                    Entity = entity,
-                    ExpectedProfileVersion = existingObjects.Result.ProfileVersion,
-                    Objects = [new Data.SetObject
-                    {
-                        ObjectName = useSlotB ? SpeedRunObjectB : SpeedRunObjectA,
-                        EscapedDataObject = SpeedRunCloudCodec.Encode(run)
-                    }]
-                });
-                if (TrySetError(objectResult, out errorMessage))
-                    throw new PlayFabException(errorMessage);
-
-                Debug.WriteLine($"[PlayFab] Uploading speed-run score: levels={run.LevelsSolved}, time={run.TotalTimeMs} ms");
-                var result = await _progression.UpdateStatisticsAsync(new UpdateStatisticsRequest
-                {
-                    Statistics = [new PlayFab.ProgressionModels.StatisticUpdate
-                    {
-                        Name = SpeedRunStatistic,
-                        Scores = [run.LevelsSolved.ToString(CultureInfo.InvariantCulture), run.TotalTimeMs.ToString(CultureInfo.InvariantCulture)],
-                        Metadata = run.RunId
-                    }]
-                });
-                if (TrySetError(result, out errorMessage))
-                    throw new PlayFabException(errorMessage);
-                if (result.Result.Statistics == null || !result.Result.Statistics.TryGetValue(SpeedRunStatistic, out var updated) ||
-                    updated.Metadata != run.RunId || updated.Scores == null || updated.Scores.Count != 2 ||
-                    updated.Scores[0] != run.LevelsSolved.ToString(CultureInfo.InvariantCulture) ||
-                    updated.Scores[1] != run.TotalTimeMs.ToString(CultureInfo.InvariantCulture))
-                    throw new PlayFabException("Speed-run update was accepted but the returned score or run identifier does not match; the run may not have been selected as the best.");
+                await SaveSpeedRunAsync(entity, existingObjects.Result.ProfileVersion, run, useSlotB);
 
                 StatusMessage = "Speed run uploaded";
                 Debug.WriteLine($"[PlayFab] Speed-run upload succeeded: levels={run.LevelsSolved}, time={run.TotalTimeMs} ms");
@@ -371,6 +329,78 @@ namespace LightsOutCube.Services
             {
                 _profileWriteLock.Release();
             }
+        }
+
+        private static bool IsValidSpeedRun(SpeedRunCloudData run) =>
+            run.LevelsSolved > 0 && run.TotalTimeMs > 0 && run.Levels != null &&
+            run.Levels.Count == run.LevelsSolved &&
+            !run.Levels.Any(level => level == null || level.PuzzleId <= 0 || level.TimeMs < 0);
+
+        private async Task<EntityStatisticValue> GetBestSpeedRunStatisticAsync()
+        {
+            var current = await _progression.GetStatisticsAsync(new GetStatisticsRequest { StatisticNames = [SpeedRunStatistic] });
+            if (TrySetError(current, out var errorMessage))
+                throw new PlayFabException(errorMessage);
+
+            if (current.Result.Statistics == null || !current.Result.Statistics.TryGetValue(SpeedRunStatistic, out var best))
+                return null;
+
+            if (best.Scores == null || best.Scores.Count != 2 ||
+                !int.TryParse(best.Scores[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+                !long.TryParse(best.Scores[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                throw new PlayFabException("Invalid existing speed-run statistic.");
+
+            return best;
+        }
+
+        private static bool IsExistingSpeedRunBetterOrEqual(EntityStatisticValue best, SpeedRunCloudData run)
+        {
+            if (best == null)
+                return false;
+
+            var bestLevels = int.Parse(best.Scores[0], NumberStyles.Integer, CultureInfo.InvariantCulture);
+            var bestTime = long.Parse(best.Scores[1], NumberStyles.Integer, CultureInfo.InvariantCulture);
+            return bestLevels > run.LevelsSolved || (bestLevels == run.LevelsSolved && bestTime <= run.TotalTimeMs);
+        }
+
+        private async Task SaveSpeedRunAsync(Data.EntityKey entity, int? profileVersion, SpeedRunCloudData run, bool useSlotB)
+        {
+            var objectResult = await _data.SetObjectsAsync(new Data.SetObjectsRequest
+            {
+                Entity = entity,
+                ExpectedProfileVersion = profileVersion,
+                Objects = [new Data.SetObject
+                {
+                    ObjectName = useSlotB ? SpeedRunObjectB : SpeedRunObjectA,
+                    EscapedDataObject = SpeedRunCloudCodec.Encode(run)
+                }]
+            });
+            if (TrySetError(objectResult, out var errorMessage))
+                throw new PlayFabException(errorMessage);
+
+            Debug.WriteLine($"[PlayFab] Uploading speed-run score: levels={run.LevelsSolved}, time={run.TotalTimeMs} ms");
+            var result = await _progression.UpdateStatisticsAsync(new UpdateStatisticsRequest
+            {
+                Statistics = [new PlayFab.ProgressionModels.StatisticUpdate
+                {
+                    Name = SpeedRunStatistic,
+                    Scores = [run.LevelsSolved.ToString(CultureInfo.InvariantCulture), run.TotalTimeMs.ToString(CultureInfo.InvariantCulture)],
+                    Metadata = run.RunId
+                }]
+            });
+            if (TrySetError(result, out errorMessage))
+                throw new PlayFabException(errorMessage);
+            if (!UpdatedSpeedRunMatches(result.Result.Statistics, run))
+                throw new PlayFabException("Speed-run update was accepted but the returned score or run identifier does not match; the run may not have been selected as the best.");
+        }
+
+        private static bool UpdatedSpeedRunMatches(
+            Dictionary<string, EntityStatisticValue> statistics, SpeedRunCloudData run)
+        {
+            return statistics != null && statistics.TryGetValue(SpeedRunStatistic, out var updated) &&
+                updated.Metadata == run.RunId && updated.Scores != null && updated.Scores.Count == 2 &&
+                updated.Scores[0] == run.LevelsSolved.ToString(CultureInfo.InvariantCulture) &&
+                updated.Scores[1] == run.TotalTimeMs.ToString(CultureInfo.InvariantCulture);
         }
 
         private async Task SubmitStatisticAsync(string statisticName, TimeSpan duration, bool promptForConsent)
@@ -459,44 +489,10 @@ namespace LightsOutCube.Services
                         milliseconds <= 0 || milliseconds > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond)
                         throw new PlayFabException($"Invalid score in leaderboard {leaderboardName} at rank {entry.Rank}.");
 
-                    SpeedRunCloudData details = null;
-                    try
-                    {
-                        if (entry.Entity == null || string.IsNullOrWhiteSpace(entry.Metadata))
-                            throw new PlayFabException("Missing player entity or run identifier.");
-                        var objects = await _data.GetObjectsAsync(new Data.GetObjectsRequest
-                        {
-                            Entity = new Data.EntityKey { Id = entry.Entity.Id, Type = entry.Entity.Type },
-                            EscapeObject = true
-                        });
-                        if (TrySetError(objects, out var objectError))
-                            throw new PlayFabException(objectError);
-                        var objectName = entry.Metadata.StartsWith("A_", StringComparison.Ordinal) ? SpeedRunObjectA
-                            : entry.Metadata.StartsWith("B_", StringComparison.Ordinal) ? SpeedRunObjectB
-                            : SpeedRunObject;
-                        if (objects.Result.Objects == null || !objects.Result.Objects.TryGetValue(objectName, out var stored))
-                            throw new PlayFabException("Speed-run details not found.");
-                        if (objectName == SpeedRunObject)
-                        {
-                            var storedRuns = JsonSerializer.Deserialize(stored.EscapedDataObject, SpeedRunCloudJsonContext.Default.SpeedRunCloudObject);
-                            details = storedRuns?.Runs?.FirstOrDefault(run => run != null && run.RunId == entry.Metadata);
-                        }
-                        else
-                        {
-                            details = SpeedRunCloudCodec.Decode(stored.EscapedDataObject);
-                        }
-                        if (details == null || details.RunId != entry.Metadata || details.LevelsSolved != levels || details.TotalTimeMs != milliseconds ||
-                            details.Levels == null || details.Levels.Count != levels ||
-                            details.Levels.Any(level => level == null || level.PuzzleId <= 0 || level.TimeMs < 0 ||
-                                level.TimeMs > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond))
-                            throw new PlayFabException("Speed-run details do not match the leaderboard score.");
-                    }
-                    catch (Exception exception)
-                    {
-                        details = null;
-                        Debug.WriteLine($"[PlayFab] Speed-run details unavailable at rank {entry.Rank}: {exception}");
-                    }
-
+                    var entity = entry.Entity == null
+                        ? null
+                        : new Data.EntityKey { Id = entry.Entity.Id, Type = entry.Entity.Type };
+                    var details = await GetLeaderboardEntryDetailsAsync(entity, entry.Metadata, entry.Rank, levels, milliseconds);
                     entries.Add(new PlayFabLeaderboardEntry(entry.Rank,
                         string.IsNullOrWhiteSpace(entry.DisplayName) ? "Anonymous" : entry.DisplayName,
                         levels, milliseconds, details));
@@ -512,6 +508,63 @@ namespace LightsOutCube.Services
                 Debug.WriteLine($"[PlayFab] Leaderboard load failed: {exception}");
                 return [];
             }
+        }
+
+        private async Task<SpeedRunCloudData> GetLeaderboardEntryDetailsAsync(
+            Data.EntityKey entity, string metadata, int rank, int levels, long milliseconds)
+        {
+            try
+            {
+                if (entity == null || string.IsNullOrWhiteSpace(metadata))
+                    throw new PlayFabException("Missing player entity or run identifier.");
+
+                var objects = await _data.GetObjectsAsync(new Data.GetObjectsRequest { Entity = entity, EscapeObject = true });
+                if (TrySetError(objects, out var objectError))
+                    throw new PlayFabException(objectError);
+
+                var objectName = GetSpeedRunObjectName(metadata);
+                if (objects.Result.Objects == null || !objects.Result.Objects.TryGetValue(objectName, out var stored))
+                    throw new PlayFabException("Speed-run details not found.");
+
+                SpeedRunCloudData details;
+                if (objectName == SpeedRunObject)
+                {
+                    var storedRuns = JsonSerializer.Deserialize(stored.EscapedDataObject, SpeedRunCloudJsonContext.Default.SpeedRunCloudObject);
+                    details = storedRuns?.Runs?.FirstOrDefault(run => run != null && run.RunId == metadata);
+                }
+                else
+                {
+                    details = SpeedRunCloudCodec.Decode(stored.EscapedDataObject);
+                }
+
+                if (!IsMatchingSpeedRunDetails(details, metadata, levels, milliseconds))
+                    throw new PlayFabException("Speed-run details do not match the leaderboard score.");
+
+                return details;
+            }
+            catch (Exception exception)
+            {
+                Debug.WriteLine($"[PlayFab] Speed-run details unavailable at rank {rank}: {exception}");
+                return null;
+            }
+        }
+
+        private static string GetSpeedRunObjectName(string metadata)
+        {
+            if (metadata.StartsWith("A_", StringComparison.Ordinal))
+                return SpeedRunObjectA;
+            if (metadata.StartsWith("B_", StringComparison.Ordinal))
+                return SpeedRunObjectB;
+            return SpeedRunObject;
+        }
+
+        private static bool IsMatchingSpeedRunDetails(
+            SpeedRunCloudData details, string metadata, int levels, long milliseconds)
+        {
+            return details != null && details.RunId == metadata && details.LevelsSolved == levels &&
+                details.TotalTimeMs == milliseconds && details.Levels != null && details.Levels.Count == levels &&
+                details.Levels.All(level => level != null && level.PuzzleId > 0 && level.TimeMs >= 0 &&
+                    level.TimeMs <= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond);
         }
 
         private sealed class PlayFabException(string message) : Exception(message);

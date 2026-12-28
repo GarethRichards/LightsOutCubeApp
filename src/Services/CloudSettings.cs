@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 
 namespace LightsOutCube.Services
 {
@@ -15,7 +16,7 @@ namespace LightsOutCube.Services
     {
         private static readonly string FilePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LightsOutCube", "cloud.json");
-        private static readonly object Sync = new();
+        private static readonly Lock Sync = new();
 
         public static string Get(string key, string defaultValue)
         {

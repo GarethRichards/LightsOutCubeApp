@@ -168,18 +168,7 @@ namespace LightsOutCube.ViewModels
                 var entries = await service.GetSpeedRunLeaderboardAsync(50, userRequested);
                 CloudLeaderboard.Clear();
                 foreach (var entry in entries)
-                {
-                    var details = entry.Details;
-                    var perfect = details == null ? "Unavailable" : details.Levels.All(level => level.Perfect) ? "Yes" : "No";
-                    var puzzleDetails = details == null
-                        ? ["Run details unavailable."]
-                        : details.Levels.Select(level =>
-                            $"Puzzle {level.PuzzleId}: {FormatCloudDuration(level.TimeMs)} · Perfect: {(level.Perfect ? "Yes" : "No")}").ToList();
-                    CloudLeaderboard.Add(new CloudLeaderboardDisplayEntry(
-                        $"#{entry.Position} · {entry.DisplayName}",
-                        $"{entry.LevelsSolved} solved · {FormatCloudDuration(entry.DurationMilliseconds)} · Perfect: {perfect}",
-                        puzzleDetails));
-                }
+                    CloudLeaderboard.Add(CreateCloudLeaderboardEntry(entry));
 
                 CloudStatus = entries.Count == 0 ? service.StatusMessage : "Live PlayFab speed-run leaderboard";
             }
@@ -188,6 +177,27 @@ namespace LightsOutCube.ViewModels
                 IsCloudLoading = false;
                 OnPropertyChanged(nameof(IsCloudSharingEnabled));
             }
+        }
+
+        private static CloudLeaderboardDisplayEntry CreateCloudLeaderboardEntry(PlayFabLeaderboardEntry entry)
+        {
+            var details = entry.Details;
+            string perfect;
+            if (details == null)
+                perfect = "Unavailable";
+            else if (details.Levels.All(level => level.Perfect))
+                perfect = "Yes";
+            else
+                perfect = "No";
+
+            var puzzleDetails = details == null
+                ? ["Run details unavailable."]
+                : details.Levels.Select(level =>
+                    $"Puzzle {level.PuzzleId}: {FormatCloudDuration(level.TimeMs)} · Perfect: {(level.Perfect ? "Yes" : "No")}").ToList();
+            return new CloudLeaderboardDisplayEntry(
+                $"#{entry.Position} · {entry.DisplayName}",
+                $"{entry.LevelsSolved} solved · {FormatCloudDuration(entry.DurationMilliseconds)} · Perfect: {perfect}",
+                puzzleDetails);
         }
 
         private static string FormatCloudDuration(long milliseconds)

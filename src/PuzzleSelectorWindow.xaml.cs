@@ -47,33 +47,40 @@ namespace LightsOutCube
             foreach (int puzzleId in _viewModel.PuzzleList.Where(id => id != 0))
             {
                 bool isCurrent = !_viewModel.IsSpeedRunMode && puzzleId == _viewModel.SelectedPuzzle;
-                if (!bestByPuzzle.TryGetValue(puzzleId, out var record))
-                {
-                    items.Add(new PuzzleGridItem
-                    {
-                        PuzzleId = puzzleId,
-                        DisplayText = puzzleId.ToString(),
-                        StatusSymbol = "·",
-                        BackgroundBrush = Freeze("#40202A35"),
-                        BorderBrush = isCurrent ? SelectedBorder : Freeze("#557A91"),
-                        StatusBrush = Freeze("#B8C2CC")
-                    });
-                    continue;
-                }
-
-                bool perfect = record.IsPerfect;
-                items.Add(new PuzzleGridItem
-                {
-                    PuzzleId = puzzleId,
-                    DisplayText = puzzleId.ToString(),
-                    StatusSymbol = perfect ? "★" : "✓",
-                    BackgroundBrush = Freeze(perfect ? "#55A27A24" : "#55358F62"),
-                    BorderBrush = isCurrent ? SelectedBorder : Freeze(perfect ? "#FFD36A" : "#63D58B"),
-                    StatusBrush = Freeze(perfect ? "#FFD36A" : "#63D58B")
-                });
+                bestByPuzzle.TryGetValue(puzzleId, out var record);
+                items.Add(CreatePuzzleItem(puzzleId, isCurrent, record));
             }
 
             return items;
+        }
+
+        private static PuzzleGridItem CreatePuzzleItem(int puzzleId, bool isCurrent, ScoreRecord record)
+        {
+            if (record == null)
+            {
+                return new PuzzleGridItem
+                {
+                    PuzzleId = puzzleId,
+                    DisplayText = puzzleId.ToString(),
+                    StatusSymbol = "·",
+                    BackgroundBrush = Freeze("#40202A35"),
+                    BorderBrush = isCurrent ? SelectedBorder : Freeze("#557A91"),
+                    StatusBrush = Freeze("#B8C2CC")
+                };
+            }
+
+            var perfect = record.IsPerfect;
+            var statusColor = perfect ? "#FFD36A" : "#63D58B";
+            var backgroundColor = perfect ? "#55A27A24" : "#55358F62";
+            return new PuzzleGridItem
+            {
+                PuzzleId = puzzleId,
+                DisplayText = puzzleId.ToString(),
+                StatusSymbol = perfect ? "★" : "✓",
+                BackgroundBrush = Freeze(backgroundColor),
+                BorderBrush = isCurrent ? SelectedBorder : Freeze(statusColor),
+                StatusBrush = Freeze(statusColor)
+            };
         }
 
         private PuzzleGridItem CreateSpeedRunItem() => new()

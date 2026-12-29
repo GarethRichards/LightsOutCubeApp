@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using LightsOutCube.Model;
 using PlayFab;
 using PlayFab.ClientModels;
 using PlayFab.ProgressionModels;
@@ -15,11 +17,11 @@ namespace LightsOutCube.Services
 {
     public sealed record CloudConsentResult(bool Accepted, string DisplayName);
 
-    public sealed record PlayFabLeaderboardEntry(int Position, string DisplayName, int LevelsSolved, long DurationMilliseconds, SpeedRunCloudData Details);
+    public sealed record PlayFabLeaderboardEntry(int Position, string DisplayName, int LevelsSolved, long DurationMilliseconds, string EntityId, string EntityType, string Metadata);
 
     /// <summary>
     /// Uploads puzzle bests and speed runs to the PlayFab title shared with the MAUI app.
-    /// The title id, statistic names and stored object format must stay in sync with that app.
+    /// The title id, statistic names and stored object formats must stay in sync with that app.
     /// </summary>
     public sealed class PlayFabLeaderboardService
     {
@@ -38,42 +40,68 @@ namespace LightsOutCube.Services
         private readonly SemaphoreSlim _consentLock = new(1, 1);
         private readonly SemaphoreSlim _loginLock = new(1, 1);
         private readonly SemaphoreSlim _profileWriteLock = new(1, 1);
+        private readonly object _sessionSync = new();
+        private readonly SemaphoreSlim _retryLock = new(1, 1);
+
+        private PlayFabLeaderboardService()
+        {
+            NetworkChange.NetworkAvailabilityChanged += async (_, e) =>
+            {
+                try
+                {
+                    if (!e.IsAvailable || !HasConsent) return;
+                    await EnsureLoggedInAsync(false);
+                    if (IsLoggedIn && HasConsent) await RetryLocalBestsAsync();
+                }
+                catch (Exception ex) { Debug.WriteLine($"[PlayFab] Reconnect failed: {ex}"); }
+            };
+        }
 
         // Set by the UI; shows the upload prompt and returns the player's decision and chosen name.
         public Func<string, Task<CloudConsentResult>> ConsentRequester { get; set; }
+        public Action<Exception> ConsentDeclineSaveFailed { get; set; }
 
         public static bool IsValidDisplayName(string name) =>
             name != null && name.Trim().Length is >= 3 and <= MaxDisplayNameLength;
 
-        public bool HasConsent => CloudSettings.Get(ConsentKey, string.Empty) == "granted";
+        private int _revoked;
+        private int _consentGeneration;
+        public bool HasConsent => Volatile.Read(ref _revoked) == 0 && CloudSettings.Get(ConsentKey, string.Empty) == "granted";
 
         public bool ConsentDecided => !string.IsNullOrEmpty(CloudSettings.Get(ConsentKey, string.Empty));
 
-        public void ResetConsent() => CloudSettings.Remove(ConsentKey);
+        public void ResetConsent()
+        {
+            CloudSettings.Remove(ConsentKey);
+            Volatile.Write(ref _revoked, 0);
+        }
 
         public const string TitleIdPlaceholder = "YOUR_TITLE_ID";
         public static string TitleId { get; set; } = "1B3A6F";
 
         private DateTime? _entityTokenExpiration;
-        private PlayFabClientInstanceAPI _client;
         private PlayFabProgressionInstanceAPI _progression;
         private PlayFabDataInstanceAPI _data;
 
-        private PlayFabClientInstanceAPI Client => _client ??= new PlayFabClientInstanceAPI(
-            new PlayFabApiSettings { TitleId = TitleId });
 
         public bool IsConfigured => !string.IsNullOrWhiteSpace(TitleId) && TitleId != TitleIdPlaceholder;
+        public bool OptOutSaveFailed { get; private set; }
         public bool IsLoggedIn { get; private set; }
         public string StatusMessage { get; private set; } = "Cloud leaderboard not configured";
 
         public string DisplayName => CloudSettings.Get(DisplayNameKey, string.Empty);
+        public bool RequiresDisplayNameCorrection => StatusMessage.StartsWith("Display name rejected:", StringComparison.Ordinal);
 
         // Records a choice made in the UI (e.g. the speed-run celebration) without showing the consent prompt.
         public async Task<bool> RecordConsentAsync(CloudConsentResult choice)
         {
+            if (!choice.Accepted) return await SetCloudSharingEnabledAsync(false);
+            var generation = Volatile.Read(ref _consentGeneration);
             await _consentLock.WaitAsync();
             try
             {
+                if (generation != Volatile.Read(ref _consentGeneration)) return false;
+                if (choice.Accepted) Volatile.Write(ref _revoked, 0);
                 return ApplyConsentChoice(choice);
             }
             finally
@@ -84,22 +112,28 @@ namespace LightsOutCube.Services
 
         public async Task<bool> SetCloudSharingEnabledAsync(bool enabled)
         {
+            if (!enabled) RevokeInMemory();
             await _consentLock.WaitAsync();
             try
             {
                 if (!enabled)
                 {
-                    CloudSettings.Set(ConsentKey, "declined");
-                    IsLoggedIn = false;
-                    _entityTokenExpiration = null;
-                    _client = null;
-                    _progression = null;
-                    _data = null;
-                    StatusMessage = "Cloud uploads disabled";
+                    try
+                    {
+                        CloudSettings.Set(ConsentKey, "declined");
+                        OptOutSaveFailed = false;
+                    }
+                    catch
+                    {
+                        OptOutSaveFailed = true;
+                        throw;
+                    }
                     Debug.WriteLine("[PlayFab] Player disabled cloud score sharing");
                     return false;
                 }
 
+                OptOutSaveFailed = false;
+                Volatile.Write(ref _revoked, 0);
                 if (HasConsent)
                     return true;
 
@@ -109,6 +143,20 @@ namespace LightsOutCube.Services
             finally
             {
                 _consentLock.Release();
+            }
+        }
+
+        private void RevokeInMemory()
+        {
+            lock (_sessionSync)
+            {
+                Volatile.Write(ref _revoked, 1);
+                Interlocked.Increment(ref _consentGeneration);
+                IsLoggedIn = false;
+                _entityTokenExpiration = null;
+                _progression = null;
+                _data = null;
+                StatusMessage = "Cloud uploads disabled";
             }
         }
 
@@ -137,12 +185,14 @@ namespace LightsOutCube.Services
 
         private async Task<bool> RequestConsentWhileLockedAsync()
         {
-            if (ConsentRequester == null)
+            if (ConsentRequester == null || Volatile.Read(ref _revoked) != 0)
                 return false;
 
             var suggested = CloudSettings.Get(DisplayNameKey, string.Empty);
             Debug.WriteLine("[PlayFab] Asking the player for upload consent");
+            var generation = Volatile.Read(ref _consentGeneration);
             var choice = await ConsentRequester(suggested);
+            if (generation != Volatile.Read(ref _consentGeneration)) return false;
             return ApplyConsentChoice(choice);
         }
 
@@ -150,6 +200,7 @@ namespace LightsOutCube.Services
         {
             if (choice is { Accepted: true } && IsValidDisplayName(choice.DisplayName))
             {
+                if (!string.Equals(DisplayName, choice.DisplayName.Trim(), StringComparison.Ordinal)) IsLoggedIn = false;
                 CloudSettings.Set(DisplayNameKey, choice.DisplayName.Trim());
                 CloudSettings.Set(ConsentKey, "granted");
                 StatusMessage = "Cloud score sharing enabled";
@@ -157,7 +208,18 @@ namespace LightsOutCube.Services
                 return true;
             }
 
-            CloudSettings.Set(ConsentKey, "declined");
+            RevokeInMemory();
+            try
+            {
+                CloudSettings.Set(ConsentKey, "declined");
+                OptOutSaveFailed = false;
+            }
+            catch (Exception ex)
+            {
+                OptOutSaveFailed = true;
+                ConsentDeclineSaveFailed?.Invoke(ex);
+                throw;
+            }
             StatusMessage = "Cloud uploads declined";
             Debug.WriteLine("[PlayFab] Player declined cloud uploads");
             return false;
@@ -192,22 +254,58 @@ namespace LightsOutCube.Services
                 return;
             }
 
+            var generation = Volatile.Read(ref _consentGeneration);
+            var loggedInNow = false;
             await _loginLock.WaitAsync();
             try
             {
+                if (!ConsentIsCurrent(generation)) return;
                 if (IsLoggedIn && (!_entityTokenExpiration.HasValue ||
                     _entityTokenExpiration.Value > DateTime.UtcNow.AddMinutes(1)))
                     return;
 
-                await LoginAsync();
+                await LoginAsync(generation);
+                loggedInNow = IsLoggedIn && ConsentIsCurrent(generation);
             }
             finally
             {
                 _loginLock.Release();
             }
+            if (loggedInNow) _ = RetryLocalBestsAsync();
         }
 
-        private async Task LoginAsync()
+        private bool ConsentIsCurrent(int generation) => generation == Volatile.Read(ref _consentGeneration) && HasConsent;
+
+        private void RequireConsent(int generation)
+        {
+            if (!ConsentIsCurrent(generation)) throw new OperationCanceledException("Cloud sharing was disabled.");
+        }
+
+        private Task<T> StartIfConsent<T>(int generation, Func<Task<T>> start)
+        {
+            lock (_sessionSync)
+            {
+                RequireConsent(generation);
+                return start();
+            }
+        }
+
+        private async Task RetryLocalBestsAsync()
+        {
+            if (!await _retryLock.WaitAsync(0)) return;
+            try
+            {
+                foreach (var record in ScoreStore.LoadAll())
+                {
+                    if (!HasConsent || !IsLoggedIn) break;
+                    await SubmitPuzzleBestAsync(record.PuzzleId, record.Duration, false);
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine($"[PlayFab] Local best retry failed: {ex}"); }
+            finally { _retryLock.Release(); }
+        }
+
+        private async Task LoginAsync(int generation)
         {
             try
             {
@@ -220,7 +318,8 @@ namespace LightsOutCube.Services
                 }
 
                 Debug.WriteLine("[PlayFab] Logging in with custom ID");
-                var result = await Client.LoginWithCustomIDAsync(
+                var loginClient = new PlayFabClientInstanceAPI(new PlayFabApiSettings { TitleId = TitleId });
+                var result = await StartIfConsent(generation, () => loginClient.LoginWithCustomIDAsync(
                     new LoginWithCustomIDRequest
                     {
                         CustomId = customId,
@@ -229,11 +328,12 @@ namespace LightsOutCube.Services
                         {
                             GetUserAccountInfo = true
                         }
-                    });
+                    }));
 
                 if (TrySetError(result, out var errorMessage))
                     throw new PlayFabException(errorMessage);
 
+                RequireConsent(generation);
                 var login = result.Result;
                 if (login?.EntityToken?.Entity == null || string.IsNullOrWhiteSpace(login.EntityToken.EntityToken))
                     throw new PlayFabException("Login did not return a player entity token.");
@@ -245,30 +345,38 @@ namespace LightsOutCube.Services
                 context.EntityId = login.EntityToken.Entity.Id;
                 context.EntityType = login.EntityToken.Entity.Type;
                 var settings = new PlayFabApiSettings { TitleId = TitleId };
-                _client = new PlayFabClientInstanceAPI(settings, context);
-                _progression = new PlayFabProgressionInstanceAPI(settings, context);
-                _data = new PlayFabDataInstanceAPI(settings, context);
-                _entityTokenExpiration = login.EntityToken.TokenExpiration?.ToUniversalTime();
-
-                IsLoggedIn = true;
-                StatusMessage = "Connected";
-                Debug.WriteLine("[PlayFab] Login successful");
+                var client = new PlayFabClientInstanceAPI(settings, context);
+                var progression = new PlayFabProgressionInstanceAPI(settings, context);
+                var data = new PlayFabDataInstanceAPI(settings, context);
 
                 var chosenName = CloudSettings.Get(DisplayNameKey, string.Empty);
                 if (IsValidDisplayName(chosenName) &&
                     login.InfoResultPayload?.AccountInfo?.TitleInfo?.DisplayName != chosenName)
                 {
-                    var nameResult = await _client.UpdateUserTitleDisplayNameAsync(
-                        new UpdateUserTitleDisplayNameRequest { DisplayName = chosenName });
-                    Debug.WriteLine(nameResult.Error == null
-                        ? $"[PlayFab] Display name set: {chosenName}"
-                        : $"[PlayFab] Display name update failed: {nameResult.Error.ErrorMessage}");
+                    RequireConsent(generation);
+                    var nameResult = await StartIfConsent(generation, () => client.UpdateUserTitleDisplayNameAsync(
+                        new UpdateUserTitleDisplayNameRequest { DisplayName = chosenName }));
+                    RequireConsent(generation);
+                    if (TrySetError(nameResult, out var nameError))
+                        throw new PlayFabException($"Display name rejected: {nameError}");
                 }
+                lock (_sessionSync)
+                {
+                    RequireConsent(generation);
+                    _progression = progression;
+                    _data = data;
+                    _entityTokenExpiration = login.EntityToken.TokenExpiration?.ToUniversalTime();
+                    IsLoggedIn = true;
+                    StatusMessage = "Connected";
+                }
+                Debug.WriteLine("[PlayFab] Login successful");
             }
             catch (Exception exception)
             {
                 IsLoggedIn = false;
-                StatusMessage = "Offline or PlayFab unavailable";
+                if (ConsentIsCurrent(generation))
+                    StatusMessage = exception is PlayFabException && exception.Message.StartsWith("Display name rejected:", StringComparison.Ordinal)
+                        ? exception.Message : "Offline or PlayFab unavailable";
                 Debug.WriteLine($"[PlayFab] Login failed: {exception}");
             }
         }
@@ -299,13 +407,19 @@ namespace LightsOutCube.Services
                 }
 
                 Debug.WriteLine($"[PlayFab] Checking speed-run best: levels={run.LevelsSolved}, time={run.TotalTimeMs} ms");
-                var context = _data.authenticationContext;
+                var generation = Volatile.Read(ref _consentGeneration);
+                RequireConsent(generation);
+                var data = _data;
+                var progression = _progression;
+                var context = data.authenticationContext;
                 var entity = new Data.EntityKey { Id = context.EntityId, Type = context.EntityType };
-                var existingObjects = await _data.GetObjectsAsync(new Data.GetObjectsRequest { Entity = entity, EscapeObject = true });
+                var existingObjects = await StartIfConsent(generation, () => data.GetObjectsAsync(new Data.GetObjectsRequest { Entity = entity, EscapeObject = true }));
                 if (TrySetError(existingObjects, out var objectError))
                     throw new PlayFabException(objectError);
 
-                var best = await GetBestSpeedRunStatisticAsync();
+                RequireConsent(generation);
+                var best = await GetBestSpeedRunStatisticAsync(progression, generation);
+                RequireConsent(generation);
                 if (IsExistingSpeedRunBetterOrEqual(best, run))
                 {
                     Debug.WriteLine("[PlayFab] Speed-run upload skipped: cloud score is already better or equal");
@@ -313,16 +427,16 @@ namespace LightsOutCube.Services
                     return;
                 }
 
-                var useSlotB = best?.Metadata?.StartsWith("A_", StringComparison.Ordinal) == true;
-                run = run with { RunId = (useSlotB ? "B_" : "A_") + run.RunId };
-                await SaveSpeedRunAsync(entity, existingObjects.Result.ProfileVersion, run, useSlotB);
+                run = run with { RunId = "R_" + Guid.NewGuid().ToString("N") };
+                await SaveSpeedRunAsync(data, progression, entity, existingObjects.Result.ProfileVersion, run, generation);
+                RequireConsent(generation);
 
                 StatusMessage = "Speed run uploaded";
                 Debug.WriteLine($"[PlayFab] Speed-run upload succeeded: levels={run.LevelsSolved}, time={run.TotalTimeMs} ms");
             }
             catch (Exception exception)
             {
-                StatusMessage = "Could not upload speed run";
+                if (HasConsent) StatusMessage = "Could not upload speed run";
                 Debug.WriteLine($"[PlayFab] Speed-run upload failed: {exception}");
             }
             finally
@@ -336,9 +450,9 @@ namespace LightsOutCube.Services
             run.Levels.Count == run.LevelsSolved &&
             !run.Levels.Any(level => level == null || level.PuzzleId <= 0 || level.TimeMs < 0);
 
-        private async Task<EntityStatisticValue> GetBestSpeedRunStatisticAsync()
+        private async Task<EntityStatisticValue> GetBestSpeedRunStatisticAsync(PlayFabProgressionInstanceAPI progression, int generation)
         {
-            var current = await _progression.GetStatisticsAsync(new GetStatisticsRequest { StatisticNames = [SpeedRunStatistic] });
+            var current = await StartIfConsent(generation, () => progression.GetStatisticsAsync(new GetStatisticsRequest { StatisticNames = [SpeedRunStatistic] }));
             if (TrySetError(current, out var errorMessage))
                 throw new PlayFabException(errorMessage);
 
@@ -363,23 +477,24 @@ namespace LightsOutCube.Services
             return bestLevels > run.LevelsSolved || (bestLevels == run.LevelsSolved && bestTime <= run.TotalTimeMs);
         }
 
-        private async Task SaveSpeedRunAsync(Data.EntityKey entity, int? profileVersion, SpeedRunCloudData run, bool useSlotB)
+        private async Task SaveSpeedRunAsync(PlayFabDataInstanceAPI data, PlayFabProgressionInstanceAPI progression, Data.EntityKey entity, int? profileVersion, SpeedRunCloudData run, int generation)
         {
-            var objectResult = await _data.SetObjectsAsync(new Data.SetObjectsRequest
+            var objectResult = await StartIfConsent(generation, () => data.SetObjectsAsync(new Data.SetObjectsRequest
             {
                 Entity = entity,
                 ExpectedProfileVersion = profileVersion,
                 Objects = [new Data.SetObject
                 {
-                    ObjectName = useSlotB ? SpeedRunObjectB : SpeedRunObjectA,
+                    ObjectName = run.RunId,
                     EscapedDataObject = SpeedRunCloudCodec.Encode(run)
                 }]
-            });
+            }));
             if (TrySetError(objectResult, out var errorMessage))
                 throw new PlayFabException(errorMessage);
 
+            RequireConsent(generation);
             Debug.WriteLine($"[PlayFab] Uploading speed-run score: levels={run.LevelsSolved}, time={run.TotalTimeMs} ms");
-            var result = await _progression.UpdateStatisticsAsync(new UpdateStatisticsRequest
+            var result = await StartIfConsent(generation, () => progression.UpdateStatisticsAsync(new UpdateStatisticsRequest
             {
                 Statistics = [new PlayFab.ProgressionModels.StatisticUpdate
                 {
@@ -387,7 +502,7 @@ namespace LightsOutCube.Services
                     Scores = [run.LevelsSolved.ToString(CultureInfo.InvariantCulture), run.TotalTimeMs.ToString(CultureInfo.InvariantCulture)],
                     Metadata = run.RunId
                 }]
-            });
+            }));
             if (TrySetError(result, out errorMessage))
                 throw new PlayFabException(errorMessage);
             if (!UpdatedSpeedRunMatches(result.Result.Statistics, run))
@@ -424,7 +539,10 @@ namespace LightsOutCube.Services
                     return;
                 }
 
-                var result = await _progression.UpdateStatisticsAsync(
+                var generation = Volatile.Read(ref _consentGeneration);
+                RequireConsent(generation);
+                var progression = _progression;
+                var result = await StartIfConsent(generation, () => progression.UpdateStatisticsAsync(
                     new UpdateStatisticsRequest
                     {
                         Statistics =
@@ -435,17 +553,18 @@ namespace LightsOutCube.Services
                                 Scores = [milliseconds.ToString(CultureInfo.InvariantCulture)]
                             }
                         ]
-                    });
+                    }));
 
                 if (TrySetError(result, out var errorMessage))
                     throw new PlayFabException(errorMessage);
 
+                RequireConsent(generation);
                 StatusMessage = "High score uploaded";
                 Debug.WriteLine($"[PlayFab] High score uploaded successfully: statistic={statisticName}, duration={milliseconds} ms");
             }
             catch (Exception exception)
             {
-                StatusMessage = "Could not update cloud leaderboard";
+                if (HasConsent) StatusMessage = "Could not update cloud leaderboard";
                 Debug.WriteLine($"[PlayFab] Statistic update failed: {exception}");
             }
             finally
@@ -454,8 +573,12 @@ namespace LightsOutCube.Services
             }
         }
 
-        public Task<IReadOnlyList<PlayFabLeaderboardEntry>> GetSpeedRunLeaderboardAsync(int count = 50, bool promptForConsent = false) =>
-            GetLeaderboardAsync(SpeedRunLeaderboard, count, promptForConsent);
+        public async Task<IReadOnlyList<PlayFabLeaderboardEntry>> GetSpeedRunLeaderboardAsync(int count = 50, bool promptForConsent = false)
+        {
+            var entries = await GetLeaderboardAsync(SpeedRunLeaderboard, count, promptForConsent);
+            if (IsLoggedIn && HasConsent) _ = RetryLocalBestsAsync();
+            return entries;
+        }
 
         private async Task<IReadOnlyList<PlayFabLeaderboardEntry>> GetLeaderboardAsync(string leaderboardName, int count, bool promptForConsent)
         {
@@ -466,36 +589,43 @@ namespace LightsOutCube.Services
                 return [];
             }
 
+            var generation = Volatile.Read(ref _consentGeneration);
             try
             {
                 Debug.WriteLine($"[PlayFab] Loading leaderboard: leaderboard={leaderboardName}");
-                var result = await _progression.GetLeaderboardAsync(
+                var progression = _progression;
+                var result = await StartIfConsent(generation, () => progression.GetLeaderboardAsync(
                     new GetEntityLeaderboardRequest
                     {
                         LeaderboardName = leaderboardName,
                         StartingPosition = 1,
                         PageSize = (uint)Math.Clamp(count, 1, 100)
-                    });
+                    }));
+                RequireConsent(generation);
 
                 if (TrySetError(result, out var errorMessage))
                     throw new PlayFabException(errorMessage);
 
                 var entries = new List<PlayFabLeaderboardEntry>();
-                foreach (var entry in result.Result.Rankings)
+                foreach (var entry in result.Result?.Rankings ?? [])
                 {
+                    if (entry == null)
+                    {
+                        Debug.WriteLine($"[PlayFab] Null row in leaderboard {leaderboardName}; skipping row.");
+                        continue;
+                    }
                     if (entry.Scores == null || entry.Scores.Count != 2 ||
                         !int.TryParse(entry.Scores[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var levels) || levels <= 0 ||
                         !long.TryParse(entry.Scores[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var milliseconds) ||
                         milliseconds <= 0 || milliseconds > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond)
-                        throw new PlayFabException($"Invalid score in leaderboard {leaderboardName} at rank {entry.Rank}.");
+                    {
+                        Debug.WriteLine($"[PlayFab] Invalid score in leaderboard {leaderboardName} at rank {entry.Rank}; skipping row.");
+                        continue;
+                    }
 
-                    var entity = entry.Entity == null
-                        ? null
-                        : new Data.EntityKey { Id = entry.Entity.Id, Type = entry.Entity.Type };
-                    var details = await GetLeaderboardEntryDetailsAsync(entity, entry.Metadata, entry.Rank, levels, milliseconds);
                     entries.Add(new PlayFabLeaderboardEntry(entry.Rank,
                         string.IsNullOrWhiteSpace(entry.DisplayName) ? "Anonymous" : entry.DisplayName,
-                        levels, milliseconds, details));
+                        levels, milliseconds, entry.Entity?.Id, entry.Entity?.Type, entry.Metadata));
                 }
 
                 StatusMessage = entries.Count == 0 ? "No cloud leaderboard scores yet" : "Connected";
@@ -504,24 +634,33 @@ namespace LightsOutCube.Services
             }
             catch (Exception exception)
             {
-                StatusMessage = "Could not load cloud leaderboard";
+                if (HasConsent) StatusMessage = "Could not load cloud leaderboard";
                 Debug.WriteLine($"[PlayFab] Leaderboard load failed: {exception}");
                 return [];
             }
         }
 
-        private async Task<SpeedRunCloudData> GetLeaderboardEntryDetailsAsync(
-            Data.EntityKey entity, string metadata, int rank, int levels, long milliseconds)
+        public async Task<SpeedRunCloudData> GetLeaderboardEntryDetailsAsync(PlayFabLeaderboardEntry entry)
         {
+            var generation = Volatile.Read(ref _consentGeneration);
+            var entity = string.IsNullOrWhiteSpace(entry.EntityId) ? null : new Data.EntityKey { Id = entry.EntityId, Type = entry.EntityType };
+            var metadata = entry.Metadata;
+            var rank = entry.Position;
+            var levels = entry.LevelsSolved;
+            var milliseconds = entry.DurationMilliseconds;
             try
             {
+                RequireConsent(generation);
+                if (!IsLoggedIn) return null;
                 if (entity == null || string.IsNullOrWhiteSpace(metadata))
                     throw new PlayFabException("Missing player entity or run identifier.");
 
-                var objects = await _data.GetObjectsAsync(new Data.GetObjectsRequest { Entity = entity, EscapeObject = true });
+                var data = _data;
+                var objects = await StartIfConsent(generation, () => data.GetObjectsAsync(new Data.GetObjectsRequest { Entity = entity, EscapeObject = true }));
                 if (TrySetError(objects, out var objectError))
                     throw new PlayFabException(objectError);
 
+                RequireConsent(generation);
                 var objectName = GetSpeedRunObjectName(metadata);
                 if (objects.Result.Objects == null || !objects.Result.Objects.TryGetValue(objectName, out var stored))
                     throw new PlayFabException("Speed-run details not found.");
@@ -551,6 +690,8 @@ namespace LightsOutCube.Services
 
         private static string GetSpeedRunObjectName(string metadata)
         {
+            if (metadata.StartsWith("R_", StringComparison.Ordinal))
+                return metadata;
             if (metadata.StartsWith("A_", StringComparison.Ordinal))
                 return SpeedRunObjectA;
             if (metadata.StartsWith("B_", StringComparison.Ordinal))

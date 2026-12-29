@@ -396,9 +396,9 @@ namespace LightsOutCube.ViewModels
             {
                 IsExpanded = false;
                 // if user selects the Speed Run sentinel, start the mode
-                if (value == SpeedRunPuzzleId && !_isSpeedRunMode)
+                if (value == SpeedRunPuzzleId)
                 {
-                    StartSpeedRun();
+                    if (!_isSpeedRunMode) StartSpeedRun();
                     return;
                 }
 
@@ -660,10 +660,14 @@ namespace LightsOutCube.ViewModels
                 };
 
                 // Persist only if this is the first record for the puzzle or faster than the stored best
-                if (ScoreStore.AddIfBest(record))
+                var isBest = ScoreStore.AddIfBest(record);
+                var cloud = PlayFabLeaderboardService.Instance;
+                if (isBest || cloud.HasConsent)
                 {
-                    // Speed runs ask for consent on the celebration screen rather than interrupting the run.
-                    _ = PlayFabLeaderboardService.Instance.SubmitPuzzleBestAsync(record.PuzzleId, record.Duration, !IsSpeedRunMode);
+                    // Retry the persisted best even when this solve was slower than it.
+                    var best = isBest ? record : ScoreStore.GetBestRecord(record.PuzzleId);
+                    if (best != null)
+                        _ = cloud.SubmitPuzzleBestAsync(best.PuzzleId, best.Duration, isBest && !IsSpeedRunMode);
                 }
 
                 return record;

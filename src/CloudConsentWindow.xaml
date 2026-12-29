@@ -13,9 +13,9 @@
     <StackPanel Margin="16">
         <TextBlock Text="Cloud leaderboard" FontSize="20" FontWeight="Bold" Margin="0,0,0,10"/>
         <TextBlock TextWrapping="Wrap" Margin="0,0,0,10"
-                   Text="Upload your best times to PlayFab so you can appear on the public leaderboard? Your user name, times and per-level results will be visible to all players. You can turn score sharing off later in About."/>
-        <TextBlock Text="Choose a user name (3-25 characters):" Margin="0,0,0,4"/>
-        <TextBox x:Name="NameBox" MaxLength="25" Padding="4" Margin="0,0,0,4"/>
+                   Text="Enable automatic sharing of your puzzle bests and speed runs to the PlayFab leaderboard? Your user name, times and per-level results will be visible to all players. You can turn score sharing off later in About."/>
+        <TextBlock x:Name="NameLabel" Text="Choose a user name (3-25 characters):" Margin="0,0,0,4"/>
+        <TextBox x:Name="NameBox" AutomationProperties.LabeledBy="{Binding ElementName=NameLabel}" MaxLength="25" Padding="4" Margin="0,0,0,4"/>
         <TextBlock x:Name="ErrorText" Foreground="OrangeRed" FontSize="12" Visibility="Collapsed" TextWrapping="Wrap"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button Content="Not now" Style="{StaticResource RoundedButtonStyle}" Foreground="White" Background="Transparent"

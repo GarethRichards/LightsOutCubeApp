@@ -42,11 +42,20 @@ Build and run
 
 ## PlayFab speed runs
 
-Speed-run uploads use compact alternating `SpeedRunBestA` and `SpeedRunBestB`
-entity objects, compatible with the MAUI app. The older `SpeedRunBest` format
-remains readable. Objects are limited to 1,000 bytes; oversized runs are logged
-and not uploaded. Cross-player access to the new objects depends on PlayFab
-entity permissions, which must be configured and verified separately.
+Speed-run uploads use immutable, compact entity objects named by the `R_` run
+identifier in the statistic metadata. This prevents concurrent clients from
+replacing the details of an already-published score. Readers also support the
+older `SpeedRunBestA`, `SpeedRunBestB`, and `SpeedRunBest` formats. Other clients,
+including the MAUI app, must add support for `R_` objects to display new run
+details. These objects accumulate; no automatic deletion is safe while a
+concurrent upload may still publish an older identifier. PlayFab storage limits
+and a coordinated retention strategy should be checked before deployment.
+Objects are limited to 1,000 bytes; oversized runs are not uploaded. Cross-player
+access depends on PlayFab entity permissions, which must be configured separately.
+
+When sharing is enabled, locally saved puzzle bests are retried on reconnection
+and leaderboard refresh. Disabling sharing stops new requests, but does not
+remove data already sent or cancel a request already in flight.
 
 ## Contributing
 - Fork => branch => PR. Include tests for bug fixes or new logic.

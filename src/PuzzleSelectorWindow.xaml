@@ -65,7 +65,8 @@
             <TextBlock Text="Perfect" Foreground="#B8C2CC" FontSize="12"/>
         </StackPanel>
 
-        <Button x:Name="SpeedRunButton"
+        <Button x:Name="SpeedRunButton" AutomationProperties.Name="{Binding AutomationName}"
+                IsEnabled="{Binding IsEnabled}"
                 Style="{StaticResource TileButtonStyle}"
                 Width="Auto"
                 Height="44"
@@ -81,7 +82,7 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Button Style="{StaticResource TileButtonStyle}"
+                        <Button AutomationProperties.Name="{Binding AutomationName}" Style="{StaticResource TileButtonStyle}"
                                 Click="OnTileClick"/>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

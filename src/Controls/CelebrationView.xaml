@@ -39,11 +39,11 @@
             <StackPanel>
               <StackPanel x:Name="ConsentPanel" Visibility="Collapsed" Width="380" Margin="0,0,0,6">
                 <TextBlock x:Name="ConsentText" Foreground="White" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4"
-                           Text="Upload this run to the cloud leaderboard? Your user name, times and per-level results will be visible to all players. You can change this later in About."/>
+                           />
                 <StackPanel x:Name="ConsentInput">
                   <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                    <TextBlock Text="User name (3-25):" Foreground="White" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                    <TextBox x:Name="NameBox" MaxLength="25" Width="180" Padding="2"/>
+                    <TextBlock x:Name="NameLabel" Text="Leaderboard user name (3-25 characters):" Foreground="White" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="NameBox" AutomationProperties.LabeledBy="{Binding ElementName=NameLabel}" AutomationProperties.HelpText="Choose a public leaderboard user name, 3 to 25 characters." MaxLength="25" Width="180" Padding="2"/>
                   </StackPanel>
                   <TextBlock x:Name="ConsentError" Foreground="OrangeRed" FontSize="12" Visibility="Collapsed" TextWrapping="Wrap"/>
                 </StackPanel>

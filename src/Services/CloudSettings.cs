@@ -30,7 +30,7 @@ namespace LightsOutCube.Services
         {
             lock (Sync)
             {
-                var values = Load();
+                var values = Load(strict: true);
                 values[key] = value;
                 Save(values);
             }
@@ -40,7 +40,7 @@ namespace LightsOutCube.Services
         {
             lock (Sync)
             {
-                var values = Load();
+                var values = Load(strict: true);
                 if (values.Remove(key))
                     Save(values);
             }
@@ -69,7 +69,7 @@ namespace LightsOutCube.Services
             Set(key, Convert.ToBase64String(bytes));
         }
 
-        private static Dictionary<string, string> Load()
+        private static Dictionary<string, string> Load(bool strict = false)
         {
             try
             {
@@ -82,7 +82,8 @@ namespace LightsOutCube.Services
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
             {
-                // Unreadable settings are treated as empty.
+                if (strict) throw;
+                // Unreadable settings are treated as empty for reads.
             }
 
             return [];
@@ -90,14 +91,22 @@ namespace LightsOutCube.Services
 
         private static void Save(Dictionary<string, string> values)
         {
+            var directory = Path.GetDirectoryName(FilePath);
+            Directory.CreateDirectory(directory);
+            var temp = Path.Combine(directory, $"cloud.{Guid.NewGuid():N}.tmp");
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllText(FilePath, JsonSerializer.Serialize(values));
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(stream, values);
+                    stream.Flush(true);
+                }
+                File.Move(temp, FilePath, true);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            finally
             {
-                // Best effort: settings are re-requested next time.
+                if (File.Exists(temp))
+                    File.Delete(temp);
             }
         }
     }

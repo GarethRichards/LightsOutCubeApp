@@ -14,7 +14,7 @@ The app stores game information locally, including puzzle scores, speed-run resu
 You can clear local puzzle high scores from the app’s About screen. Removing the app or clearing its storage may remove local data, although device backups may retain some information depending on your settings.
 
 #Optional cloud leaderboard
-The cloud leaderboard is optional. Before connecting to it, the app asks whether you want to share your scores and choose a user name. If you agree, the app uses Microsoft PlayFab to create or access a player account using an app-generated identifier. It sends your chosen user name and game results, such as puzzles solved, times and per-puzzle results, to operate the leaderboard.
+The cloud leaderboard is optional. Before connecting to it, the app asks whether you want to share your scores and choose a user name. If you agree, the app uses Microsoft PlayFab to create or access a player account using an app-generated identifier. It automatically sends your chosen user name and puzzle-best and speed-run results, such as puzzles solved, times and per-puzzle results, to operate the leaderboard.
 Your leaderboard name and scores may be visible to other players. Choose a name you are comfortable sharing publicly. PlayFab may also process technical information needed to provide its service; see the Microsoft Privacy Statement.
 You can turn cloud score sharing off in About. This stops further leaderboard access and uploads from the app, but does not automatically delete scores already uploaded.
 How information is used and shared

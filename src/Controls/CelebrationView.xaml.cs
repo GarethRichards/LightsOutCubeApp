@@ -95,7 +95,7 @@ namespace LightsOutCube.Controls
         }
 
         private const string ConsentPrompt =
-            "Upload this run to the cloud leaderboard? Your user name, times and per-level results will be visible to all players. You can change this later in About.";
+            "Enable automatic sharing of your puzzle bests and speed runs to the PlayFab leaderboard? Your user name, times and per-level results will be visible to all players. You can turn score sharing off later in About.";
 
         private async void UploadButton_Click(object sender, RoutedEventArgs e)
         {
@@ -133,9 +133,19 @@ namespace LightsOutCube.Controls
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Cloud consent handling failed: {ex}");
-                result = "Could not upload your score";
+                result = choice.Accepted ? "Could not enable sharing or upload your score. Please retry." : "Could not save your preference. Sharing is disabled for this session, but may be enabled again after restart. Please retry.";
             }
 
+            if ((choice.Accepted && !PlayFabLeaderboardService.Instance.IsLoggedIn) || (!choice.Accepted && !string.IsNullOrEmpty(result)))
+            {
+                ConsentInput.Visibility = Visibility.Visible;
+                ConsentError.Text = result ?? "Could not enable sharing. Please try again.";
+                ConsentError.Visibility = Visibility.Visible;
+                ConsentText.Text = ConsentPrompt;
+                UploadButton.IsEnabled = true;
+                DeclineButton.IsEnabled = true;
+                return;
+            }
             UploadButton.Visibility = Visibility.Collapsed;
             DeclineButton.Visibility = Visibility.Collapsed;
             if (string.IsNullOrEmpty(result))

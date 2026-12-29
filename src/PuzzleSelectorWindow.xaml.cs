@@ -24,6 +24,7 @@ namespace LightsOutCube
 
             var speedRun = CreateSpeedRunItem();
             SpeedRunButton.DataContext = speedRun;
+            SpeedRunButton.IsEnabled = !_viewModel.IsSpeedRunMode;
             PuzzleGrid.ItemsSource = CreatePuzzleItems();
         }
 
@@ -87,6 +88,7 @@ namespace LightsOutCube
         {
             PuzzleId = 0,
             DisplayText = _viewModel.IsSpeedRunMode ? "Speed Run (active)" : "Speed Run",
+            IsEnabled = !_viewModel.IsSpeedRunMode,
             StatusSymbol = "⚡",
             BackgroundBrush = Freeze("#552A9DF4"),
             BorderBrush = _viewModel.IsSpeedRunMode ? SelectedBorder : Freeze("#557A91"),
@@ -106,6 +108,8 @@ namespace LightsOutCube
         public int PuzzleId { get; init; }
         public string DisplayText { get; init; } = string.Empty;
         public string StatusSymbol { get; init; } = string.Empty;
+        public string AutomationName => PuzzleId == 0 ? DisplayText : $"Puzzle {PuzzleId}, {(StatusSymbol == "★" ? "perfect" : StatusSymbol == "✓" ? "solved" : "unsolved")}";
+        public bool IsEnabled { get; init; } = true;
         public Brush BackgroundBrush { get; init; }
         public Brush BorderBrush { get; init; }
         public Brush StatusBrush { get; init; }

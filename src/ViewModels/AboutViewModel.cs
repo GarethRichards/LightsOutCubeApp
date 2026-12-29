@@ -18,6 +18,8 @@ namespace LightsOutCube.ViewModels
         public ObservableCollection<HighScoreEntry> HighScores { get; } = [];
         public ObservableCollection<CloudLeaderboardDisplayEntry> CloudLeaderboard { get; } = [];
 
+        private int _cloudRefreshGeneration;
+
         private string _cloudStatus = "Cloud leaderboard not loaded";
         public string CloudStatus
         {
@@ -138,6 +140,13 @@ namespace LightsOutCube.ViewModels
 
         public async Task SetCloudSharingEnabledAsync(bool enabled)
         {
+            if (!enabled)
+            {
+                _cloudRefreshGeneration++;
+                IsCloudLoading = false;
+                CloudLeaderboard.Clear();
+                CloudStatus = "Cloud score sharing is off";
+            }
             var sharingEnabled = await PlayFabLeaderboardService.Instance.SetCloudSharingEnabledAsync(enabled);
             OnPropertyChanged(nameof(IsCloudSharingEnabled));
 
@@ -155,9 +164,10 @@ namespace LightsOutCube.ViewModels
         public async Task RefreshCloudLeaderboardAsync(bool userRequested)
         {
             var service = PlayFabLeaderboardService.Instance;
-            if (userRequested && !service.HasConsent)
+            if (userRequested && (!service.HasConsent || service.RequiresDisplayNameCorrection))
                 service.ResetConsent();
 
+            var generation = ++_cloudRefreshGeneration;
             IsCloudLoading = true;
             CloudStatus = service.IsConfigured
                 ? "Loading PlayFab leaderboard..."
@@ -166,6 +176,12 @@ namespace LightsOutCube.ViewModels
             try
             {
                 var entries = await service.GetSpeedRunLeaderboardAsync(50, userRequested);
+                if (generation != _cloudRefreshGeneration) return;
+                if (!service.HasConsent)
+                {
+                    CloudStatus = service.StatusMessage;
+                    return;
+                }
                 CloudLeaderboard.Clear();
                 foreach (var entry in entries)
                     CloudLeaderboard.Add(CreateCloudLeaderboardEntry(entry));
@@ -174,35 +190,43 @@ namespace LightsOutCube.ViewModels
             }
             finally
             {
-                IsCloudLoading = false;
-                OnPropertyChanged(nameof(IsCloudSharingEnabled));
+                if (generation == _cloudRefreshGeneration)
+                {
+                    IsCloudLoading = false;
+                    OnPropertyChanged(nameof(IsCloudSharingEnabled));
+                }
             }
         }
 
-        private static CloudLeaderboardDisplayEntry CreateCloudLeaderboardEntry(PlayFabLeaderboardEntry entry)
+        private static CloudLeaderboardDisplayEntry CreateCloudLeaderboardEntry(PlayFabLeaderboardEntry entry) =>
+            new(entry, $"#{entry.Position} · {entry.DisplayName}",
+                $"{entry.LevelsSolved} solved · {FormatCloudDuration(entry.DurationMilliseconds)}");
+
+        public async Task LoadCloudDetailsAsync(CloudLeaderboardDisplayEntry entry)
         {
-            var details = entry.Details;
-            string perfect;
-            if (details == null)
-                perfect = "Unavailable";
-            else if (details.Levels.All(level => level.Perfect))
-                perfect = "Yes";
-            else
-                perfect = "No";
-
-            var puzzleDetails = details == null
-                ? ["Run details unavailable."]
-                : details.Levels.Select(level =>
-                    $"Puzzle {level.PuzzleId}: {FormatCloudDuration(level.TimeMs)} · Perfect: {(level.Perfect ? "Yes" : "No")}").ToList();
-            return new CloudLeaderboardDisplayEntry(
-                $"#{entry.Position} · {entry.DisplayName}",
-                $"{entry.LevelsSolved} solved · {FormatCloudDuration(entry.DurationMilliseconds)} · Perfect: {perfect}",
-                puzzleDetails);
+            if (entry.DetailsLoaded || entry.IsLoading) return;
+            var generation = _cloudRefreshGeneration;
+            entry.IsLoading = true;
+            try
+            {
+                var details = await PlayFabLeaderboardService.Instance.GetLeaderboardEntryDetailsAsync(entry.Entry);
+                if (generation != _cloudRefreshGeneration || !PlayFabLeaderboardService.Instance.HasConsent) return;
+                entry.PuzzleDetails.Clear();
+                if (details == null)
+                    entry.PuzzleDetails.Add("Run details unavailable. Expand again to retry.");
+                else
+                {
+                    entry.DetailsLoaded = true;
+                    entry.Summary += details.Levels.All(level => level.Perfect) ? " · Perfect: Yes" : " · Perfect: No";
+                    foreach (var level in details.Levels)
+                        entry.PuzzleDetails.Add($"Puzzle {level.PuzzleId}: {FormatCloudDuration(level.TimeMs)} · Perfect: {(level.Perfect ? "Yes" : "No")}");
+                }
+            }
+            finally { entry.IsLoading = false; }
         }
-
         private static string FormatCloudDuration(long milliseconds)
         {
-            var duration = TimeSpan.FromMilliseconds(milliseconds);
+            var duration = TimeSpan.FromTicks(milliseconds * TimeSpan.TicksPerMillisecond);
             return $"{(long)duration.TotalMinutes}:{duration.Seconds:D2}.{duration.Milliseconds:D3}";
         }
 
@@ -257,5 +281,21 @@ namespace LightsOutCube.ViewModels
         public string Timestamp { get; set; }
     }
 
-    public sealed record CloudLeaderboardDisplayEntry(string Player, string Summary, IReadOnlyList<string> PuzzleDetails);
+    public sealed class CloudLeaderboardDisplayEntry : ObservableObject
+    {
+        public CloudLeaderboardDisplayEntry(PlayFabLeaderboardEntry entry, string player, string summary)
+        {
+            Entry = entry;
+            Player = player;
+            _summary = summary;
+            PuzzleDetails.Add("Expand to load run details.");
+        }
+        public PlayFabLeaderboardEntry Entry { get; }
+        public string Player { get; }
+        private string _summary;
+        public string Summary { get => _summary; set => SetProperty(ref _summary, value); }
+        public ObservableCollection<string> PuzzleDetails { get; } = [];
+        public bool DetailsLoaded { get; set; }
+        public bool IsLoading { get; set; }
+    }
 }

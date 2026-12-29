@@ -71,7 +71,8 @@ namespace LightsOutCube
             _viewModel.SpeedRunCompleted += ViewModel_SpeedRunCompleted;
 
             PlayFabLeaderboardService.Instance.ConsentRequester = RequestCloudConsentAsync;
-            CelebrationControl.CloudConsentHandler = HandleCelebrationConsentAsync;
+            PlayFabLeaderboardService.Instance.ConsentDeclineSaveFailed = ex => Dispatcher.BeginInvoke(new Action(() =>
+                MessageBox.Show(this, $"Could not save your preference. Sharing is disabled for this session, but may be enabled again after restart. Retry saving opt-out in About.\n\n{ex.Message}", "Cloud sharing", MessageBoxButton.OK, MessageBoxImage.Warning)));
 
 #if DEBUG
             // Debug-only keyboard shortcut (Ctrl+Shift+C) to show the celebration for development/testing
@@ -118,20 +119,22 @@ namespace LightsOutCube
             if (summary == null)
                 return;
 
+            var completedRun = _viewModel.LastSpeedRunCloudRun;
+
             // celebrate on UI thread
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 try
                 {
                     // central celebration routine: visual effects, sound, and the non-modal CongratulationWindow
-                    ShowCelebration(summary);
+                    ShowCelebration(summary, completedRun);
                 }
                 catch { /* best-effort */ }
             }), DispatcherPriority.Background);
         }
 
         // Centralized celebration display (used by speed-run completion and debug shortcut)
-        private void ShowCelebration(SpeedRunSummary summary)
+        private void ShowCelebration(SpeedRunSummary summary, SpeedRunCloudData completedRun = null)
         {
             try
             {
@@ -176,7 +179,8 @@ namespace LightsOutCube
                     var aboutVm = new ViewModels.AboutViewModel();
                     aboutVm.Refresh();
                     var cloud = PlayFabLeaderboardService.Instance;
-                    var offerUpload = cloud.IsConfigured && !cloud.ConsentDecided && _viewModel.LastSpeedRunCloudRun != null;
+                    var offerUpload = cloud.IsConfigured && !cloud.ConsentDecided && completedRun != null;
+                    CelebrationControl.CloudConsentHandler = choice => HandleCelebrationConsentAsync(choice, completedRun);
                     this.CelebrationControl.Show(summary, aboutVm.SpeedRuns, offerUpload, cloud.DisplayName);
                 }
                 catch { /* ignore celebration list errors */ }
@@ -800,14 +804,13 @@ namespace LightsOutCube
             }
         }
         // Add this method inside the MainWindow class (near other event handlers)
-        private async Task<string> HandleCelebrationConsentAsync(CloudConsentResult choice)
+        private async Task<string> HandleCelebrationConsentAsync(CloudConsentResult choice, SpeedRunCloudData run)
         {
             var cloud = PlayFabLeaderboardService.Instance;
             if (!await cloud.RecordConsentAsync(choice))
                 return choice.Accepted ? "Could not enable cloud uploads" : null;
 
             // The run finished before the player opted in, so upload it now.
-            var run = _viewModel.LastSpeedRunCloudRun;
             if (run != null)
                 await cloud.SubmitSpeedRunBestAsync(run);
             return cloud.StatusMessage;

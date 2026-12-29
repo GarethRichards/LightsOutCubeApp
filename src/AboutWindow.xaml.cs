@@ -23,6 +23,7 @@ namespace LightsOutCube
             _vm = new AboutViewModel();
             DataContext = _vm;
             CloudSharingCheckBox.IsChecked = PlayFabLeaderboardService.Instance.HasConsent;
+            RetryOptOutButton.Visibility = PlayFabLeaderboardService.Instance.OptOutSaveFailed ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private async void CloudSharingCheckBox_Click(object sender, RoutedEventArgs e)
@@ -33,15 +34,42 @@ namespace LightsOutCube
                 CloudSharingCheckBox.IsEnabled = false;
                 await _vm.SetCloudSharingEnabledAsync(wanted);
             }
-            catch
+            catch (Exception ex)
             {
-                // fall through to resync the checkbox with the stored decision
+                var message = wanted ? "Could not save your sharing preference. Please retry." : "Could not save your sharing preference. Sharing is disabled for this session, but may be enabled again after restart. Please retry.";
+                MessageBox.Show(this, $"{message}\n\n{ex.Message}", "Cloud sharing", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
                 CloudSharingCheckBox.IsChecked = PlayFabLeaderboardService.Instance.HasConsent;
                 CloudSharingCheckBox.IsEnabled = true;
+                RetryOptOutButton.Visibility = PlayFabLeaderboardService.Instance.OptOutSaveFailed ? Visibility.Visible : Visibility.Collapsed;
             }
+        }
+
+        private async void RetryOptOutButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                RetryOptOutButton.IsEnabled = false;
+                await _vm.SetCloudSharingEnabledAsync(false);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Could not save your preference. Sharing is disabled for this session, but may be enabled again after restart. Please retry.\n\n{ex.Message}", "Cloud sharing", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally
+            {
+                RetryOptOutButton.IsEnabled = true;
+                RetryOptOutButton.Visibility = PlayFabLeaderboardService.Instance.OptOutSaveFailed ? Visibility.Visible : Visibility.Collapsed;
+                CloudSharingCheckBox.IsChecked = PlayFabLeaderboardService.Instance.HasConsent;
+            }
+        }
+
+        private async void CloudEntry_Expanded(object sender, RoutedEventArgs e)
+        {
+            if (ReferenceEquals(sender, e.OriginalSource) && ((Expander)sender).DataContext is CloudLeaderboardDisplayEntry entry)
+                await _vm.LoadCloudDetailsAsync(entry);
         }
 
         private async void RefreshCloudButton_Click(object sender, RoutedEventArgs e)

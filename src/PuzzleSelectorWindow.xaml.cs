@@ -108,7 +108,22 @@ namespace LightsOutCube
         public int PuzzleId { get; init; }
         public string DisplayText { get; init; } = string.Empty;
         public string StatusSymbol { get; init; } = string.Empty;
-        public string AutomationName => PuzzleId == 0 ? DisplayText : $"Puzzle {PuzzleId}, {(StatusSymbol == "★" ? "perfect" : StatusSymbol == "✓" ? "solved" : "unsolved")}";
+        public string AutomationName
+        {
+            get
+            {
+                if (PuzzleId == 0)
+                    return DisplayText;
+
+                var status = StatusSymbol switch
+                {
+                    "★" => "perfect",
+                    "✓" => "solved",
+                    _ => "unsolved"
+                };
+                return $"Puzzle {PuzzleId}, {status}";
+            }
+        }
         public bool IsEnabled { get; init; } = true;
         public Brush BackgroundBrush { get; init; }
         public Brush BorderBrush { get; init; }

@@ -804,7 +804,7 @@ namespace LightsOutCube
             }
         }
         // Add this method inside the MainWindow class (near other event handlers)
-        private async Task<string> HandleCelebrationConsentAsync(CloudConsentResult choice, SpeedRunCloudData run)
+        private static async Task<string> HandleCelebrationConsentAsync(CloudConsentResult choice, SpeedRunCloudData run)
         {
             var cloud = PlayFabLeaderboardService.Instance;
             if (!await cloud.RecordConsentAsync(choice))

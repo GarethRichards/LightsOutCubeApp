@@ -1,12 +1,14 @@
 ﻿using _3DTools;
 using LightsOutCube.Model;
 using LightsOutCube.Resources;
+using LightsOutCube.Services;
 using LightsOutCube.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq; // added for resource key discovery
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -68,6 +70,10 @@ namespace LightsOutCube
             // Subscribe to speed-run completion so we can celebrate when user finishes all puzzles
             _viewModel.SpeedRunCompleted += ViewModel_SpeedRunCompleted;
 
+            PlayFabLeaderboardService.Instance.ConsentRequester = RequestCloudConsentAsync;
+            PlayFabLeaderboardService.Instance.ConsentDeclineSaveFailed = ex => Dispatcher.BeginInvoke(new Action(() =>
+                MessageBox.Show(this, $"Could not save your preference. Sharing is disabled for this session, but may be enabled again after restart. Retry saving opt-out in About.\n\n{ex.Message}", "Cloud sharing", MessageBoxButton.OK, MessageBoxImage.Warning)));
+
 #if DEBUG
             // Debug-only keyboard shortcut (Ctrl+Shift+C) to show the celebration for development/testing
             this.PreviewKeyDown += MainWindow_PreviewKeyDown;
@@ -109,20 +115,26 @@ namespace LightsOutCube
 
         private void ViewModel_SpeedRunCompleted(object sender, SpeedRunSummary summary)
         {
+            // Nothing to celebrate when a run is stopped before any puzzle was solved
+            if (summary == null)
+                return;
+
+            var completedRun = _viewModel.LastSpeedRunCloudRun;
+
             // celebrate on UI thread
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 try
                 {
                     // central celebration routine: visual effects, sound, and the non-modal CongratulationWindow
-                    ShowCelebration(summary);
+                    ShowCelebration(summary, completedRun);
                 }
                 catch { /* best-effort */ }
             }), DispatcherPriority.Background);
         }
 
         // Centralized celebration display (used by speed-run completion and debug shortcut)
-        private void ShowCelebration(SpeedRunSummary summary)
+        private void ShowCelebration(SpeedRunSummary summary, SpeedRunCloudData completedRun = null)
         {
             try
             {
@@ -166,7 +178,10 @@ namespace LightsOutCube
                 {
                     var aboutVm = new ViewModels.AboutViewModel();
                     aboutVm.Refresh();
-                    this.CelebrationControl.Show(summary, aboutVm.SpeedRuns);
+                    var cloud = PlayFabLeaderboardService.Instance;
+                    var offerUpload = cloud.IsConfigured && !cloud.ConsentDecided && completedRun != null;
+                    CelebrationControl.CloudConsentHandler = choice => HandleCelebrationConsentAsync(choice, completedRun);
+                    this.CelebrationControl.Show(summary, aboutVm.SpeedRuns, offerUpload, cloud.DisplayName);
                 }
                 catch { /* ignore celebration list errors */ }
 
@@ -789,6 +804,43 @@ namespace LightsOutCube
             }
         }
         // Add this method inside the MainWindow class (near other event handlers)
+        private static async Task<string> HandleCelebrationConsentAsync(CloudConsentResult choice, SpeedRunCloudData run)
+        {
+            var cloud = PlayFabLeaderboardService.Instance;
+            if (!await cloud.RecordConsentAsync(choice))
+                return choice.Accepted ? "Could not enable cloud uploads" : null;
+
+            // The run finished before the player opted in, so upload it now.
+            if (run != null)
+                await cloud.SubmitSpeedRunBestAsync(run);
+            return cloud.StatusMessage;
+        }
+
+        private Task<CloudConsentResult> RequestCloudConsentAsync(string suggestedName)
+        {
+            return Dispatcher.InvokeAsync(() =>
+            {
+                var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? this;
+                var dialog = new CloudConsentWindow(suggestedName) { Owner = owner };
+                dialog.ShowDialog();
+                return dialog.Result;
+            }).Task;
+        }
+
+        private void PuzzleSelectorButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var dialog = new PuzzleSelectorWindow(_viewModel) { Owner = this };
+                if (dialog.ShowDialog() == true && dialog.SelectedPuzzleId is int puzzleId)
+                    _viewModel.SelectedPuzzle = puzzleId;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Showing puzzle selector failed: {ex}");
+            }
+        }
+
         private void AboutButton_Click(object sender, RoutedEventArgs e)
         {
             try

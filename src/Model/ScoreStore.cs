@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Threading;
 
 namespace LightsOutCube.Model
 {
@@ -13,7 +14,7 @@ namespace LightsOutCube.Model
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LightsOutCube");
         private static readonly string FilePath = Path.Combine(DirectoryPath, "scores.json");
         private static readonly string SpeedRunFilePath = Path.Combine(DirectoryPath, "speedrun.json");
-        private static readonly object Sync = new();
+        private static readonly Lock Sync = new();
 
         // --- per-puzzle best scores (existing) ---
         public static IList<ScoreRecord> LoadAll()
@@ -163,6 +164,7 @@ namespace LightsOutCube.Model
                     if (stats == null)
                         stats = new ScoreStats();
 
+                    stats.SpeedRuns ??= new List<SpeedRunSummary>();
                     stats.SpeedRuns.Add(summary);
 
                     using var outStream = File.Create(SpeedRunFilePath);

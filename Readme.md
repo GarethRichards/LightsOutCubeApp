@@ -1,6 +1,6 @@
 # Lights Out Cube App
 
-This repository contains the source for the Lights Out Cube App — a 3D emulator and solver for the
+This repository contains the source for the Lights Out Cube App - a 3D emulator and solver for the
 physical Lights Out Cube toy (Tiger, late 1990s). The objective is to press the cube's buttons to 
 turn all lights off.
 
@@ -39,6 +39,23 @@ Build and run
 ## Project notes
 - Targets: .NET Framework 4.8, C# 7.3
 - UI/view-model separation is used: visual state lives in `CubeViewModel`.
+
+## PlayFab speed runs
+
+Speed-run uploads use immutable, compact entity objects named by the `R_` run
+identifier in the statistic metadata. This prevents concurrent clients from
+replacing the details of an already-published score. Readers also support the
+older `SpeedRunBestA`, `SpeedRunBestB`, and `SpeedRunBest` formats. Other clients,
+including the MAUI app, must add support for `R_` objects to display new run
+details. These objects accumulate; no automatic deletion is safe while a
+concurrent upload may still publish an older identifier. PlayFab storage limits
+and a coordinated retention strategy should be checked before deployment.
+Objects are limited to 1,000 bytes; oversized runs are not uploaded. Cross-player
+access depends on PlayFab entity permissions, which must be configured separately.
+
+When sharing is enabled, locally saved puzzle bests are retried on reconnection
+and leaderboard refresh. Disabling sharing stops new requests, but does not
+remove data already sent or cancel a request already in flight.
 
 ## Contributing
 - Fork => branch => PR. Include tests for bug fixes or new logic.

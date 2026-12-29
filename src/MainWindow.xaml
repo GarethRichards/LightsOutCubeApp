@@ -103,6 +103,13 @@
                         <TextBlock Text="Solution presses:" Foreground="LightGray" VerticalAlignment="Center"/>
                         <TextBlock Text="{Binding SolutionPressCount}" Foreground="White" FontWeight="SemiBold" Margin="8,0,0,0"/>
                     </StackPanel>
+                    <Button x:Name="StopSpeedRunButton" Command="{Binding StopSpeedRunCommand}" Content="Stop"
+                            Margin="0,4,0,0" Height="26"
+                            Background="Transparent" BorderBrush="White"
+                            Foreground="White" Opacity="0.9"
+                            Style="{StaticResource RoundedButtonStyle}"
+                            AutomationProperties.Name="Stop speed run"
+                            ToolTip="Stop the speed run" />
                 </StackPanel>
             </Border>
 
@@ -133,18 +140,17 @@
                     <StackPanel Orientation="Horizontal" Background="Transparent" IsHitTestVisible="True" 
                             Margin="8">
 
-                        <ComboBox ItemsSource="{Binding PuzzleList}"
-                              SelectedItem="{Binding SelectedPuzzle, Mode=TwoWay}"
-                              Width="80"
-                              Height="22"
-                              Margin="0,0,8,0"
-                              >
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Converter={StaticResource PuzzleIdToDisplayConverter}}" />
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
+                        <Button x:Name="PuzzleSelectorButton"
+                                Content="{Binding SelectedPuzzle, Converter={StaticResource PuzzleIdToDisplayConverter}}"
+                                Click="PuzzleSelectorButton_Click"
+                                Style="{StaticResource RoundedButtonStyle}"
+                                AutomationProperties.Name="Select puzzle"
+                                Width="80"
+                                Height="22"
+                                Margin="0,0,8,0"
+                                Background="Transparent"
+                                Foreground="White"
+                                ToolTip="Select puzzle" />
                         <!-- Lit color selector -->
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                             <TextBlock Text="Lit:" Foreground="White" VerticalAlignment="Center" Margin="0,0,6,0" />
